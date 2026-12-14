@@ -699,97 +699,197 @@ textarea {
   }
 }
 
-/* ================= 켜고 끄기 · 미리보기 ================= */
+/* ================= 진행 관리 ================= */
 
-/* 이번 행사에서 뺀 문제. 지우지 않았으니 목록에는 있지만 흐리게. */
-.problem-item.off img,
-.problem-item.off .meta {
-  opacity: 0.45;
+.block {
+  border-bottom: var(--line);
 }
-.badge.off {
-  border-color: var(--text);
-  color: var(--text);
+.block-head {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 18px 20px 14px;
+  border-bottom: var(--line);
+}
+.block-head .headline {
+  margin-right: auto;
+}
+
+/* 다음 문제 띠. 예약이 있으면 먹색으로 채워 한눈에 보이게 한다. */
+.next-bar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 20px;
+  border-bottom: var(--line);
+}
+.next-bar.on {
+  background: var(--text);
+  color: var(--bg);
+}
+.next-bar.on .muted {
+  color: color-mix(in srgb, var(--bg) 70%, transparent);
+}
+.next-bar.on .btn {
+  border-color: var(--bg);
+  color: var(--bg);
+}
+.next-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.next-meta,
+.item-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.item-meta {
+  flex: 1;
+}
+.item-title {
   font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.thumb {
+  width: 56px;
+  height: 56px;
+  flex: none;
+  object-fit: contain;
+  border: var(--line);
+  background: var(--paper);
+}
+
+/* 이름 칸: 같은 폭의 칸을 2px 선으로 나눈다 */
+.member-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+}
+.member-box {
+  border-right: var(--line);
+  border-bottom: var(--line);
+  min-height: 140px;
+  display: flex;
+  flex-direction: column;
+}
+.member-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border-bottom: var(--line);
+}
+.member-name {
+  font-size: 18px;
+  letter-spacing: -0.02em;
+}
+.member-empty {
+  padding: 14px;
+  font-size: 12px;
+  margin: 0;
+}
+.member-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: var(--line);
+  border-left: 6px solid transparent;
+  cursor: pointer;
+}
+.member-item:hover {
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+.member-item.selected {
+  border-left-color: var(--accent);
+  background: var(--surface);
+}
+.member-item.queued {
+  border-left-color: var(--text);
+}
+.member-item .item-actions {
+  flex-basis: 100%;
 }
 .item-actions {
   display: flex;
   gap: 6px;
   flex: none;
+  flex-wrap: wrap;
 }
-.item-actions .btn {
-  justify-content: center;
-  min-width: 72px;
-}
-.btn-toggle.on {
+.btn-go {
   border: var(--line-strong);
-  background: var(--text);
-  color: var(--bg);
-}
-
-.field-note.error {
-  color: var(--accent-700);
+  background: var(--accent);
+  color: #fff;
   font-weight: 700;
 }
+.btn-go:hover {
+  background: var(--accent-700);
+}
 
-/* ================= 여러 장 한꺼번에 ================= */
-
-.bulk {
-  border-top: var(--line-strong);
-  padding: 18px 20px 40px;
-}
-.bulk-title {
-  margin: 0 0 6px;
-  font-size: 18px;
-}
-.bulk-list {
-  list-style: none;
-  margin: 12px 0;
-  padding: 0;
-  border-top: var(--line);
-}
-.bulk-row {
+/* 난이도별 차례: 하·중·상 세 칸 */
+.level-grid {
   display: grid;
-  grid-template-columns: 72px minmax(0, 1fr);
-  gap: 10px 14px;
-  padding: 12px 0;
-  border-bottom: var(--line);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
-.bulk-row img {
-  width: 72px;
-  height: 72px;
-  object-fit: contain;
-  border: var(--line);
-  background: var(--paper);
-  grid-row: span 2;
-}
-.bulk-row .bulk-fields {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
-  gap: 8px;
-  align-items: center;
-}
-/* 제목은 한 줄을 다 쓰고, 그 아래에 난이도·유형·정답·빼기 */
-.bulk-row .b-title {
-  grid-column: 1 / -1;
-}
-.bulk-row input,
-.bulk-row select {
-  width: 100%;
+.level-col {
+  border-right: var(--line);
   min-width: 0;
 }
-.bulk-row .bulk-status {
-  font-size: 12px;
-  color: var(--muted);
+.level-col:last-child {
+  border-right: 0;
 }
-.bulk-row .bulk-status.error {
+.level-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border-bottom: var(--line);
+}
+.level-name {
+  font-size: 18px;
+}
+.accent {
   color: var(--accent-700);
   font-weight: 700;
 }
+.level-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: var(--line);
+  border-left: 6px solid transparent;
+}
+.level-row .item-actions {
+  flex-basis: 100%;
+}
+/* 이미 낸 문제는 흐리게, 다음 차례는 빨간 막대로 */
+.level-row.consumed .thumb,
+.level-row.consumed .item-meta {
+  opacity: 0.4;
+}
+.level-row.consumed .item-title {
+  text-decoration: line-through;
+}
+.level-row.up {
+  border-left-color: var(--accent);
+}
+
 @media (max-width: 900px) {
-  .bulk-row .bulk-fields {
-    grid-template-columns: 1fr 1fr;
+  .level-grid {
+    grid-template-columns: 1fr;
   }
-  .item-actions {
-    flex-direction: column;
+  .level-col {
+    border-right: 0;
   }
 }

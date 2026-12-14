@@ -1,4 +1,4 @@
-// 문제 관리 화면(dashboard.html)을 실제 브라우저로 돌려 본다. 크로미움이 없으면 건너뛴다.
+// 진행 관리 화면(dashboard.html)을 실제 브라우저로 돌려 본다. 크로미움이 없으면 건너뛴다.
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 
@@ -37,6 +37,8 @@ before(async () => {
 
 after(async () => {
   for (const id of createdIds) await db.deleteProblem(id).catch(() => {});
+  await db.setMeta('next_problem_id', null);
+  await db.pool.query('UPDATE problems SET consumed_at = NULL');
   if (browser) await browser.close();
   if (server) await new Promise((resolve) => server.close(resolve));
   await db.pool.end();
@@ -55,91 +57,87 @@ async function login(t) {
   await page.fill('#password', process.env.ADMIN_PASSWORD);
   await page.click('button[type=submit]');
   await page.waitForURL(/dashboard\.html/);
-  await page.waitForSelector('#problemList li');
+  await page.waitForSelector('.member-box');
   return { page, errors };
 }
 
 async function makeProblem(title, extra = {}) {
   const p = await db.createProblem({
     title: `[test-dash] ${title}`,
-    difficulty: '하',
+    difficulty: extra.difficulty || '하',
     image_path: '/problem-set/20.jpg',
-    image_public_id: 'local:problem-set/20.jpg',
+    image_public_id: `fake-dash-${title}`,
     question_type: 'subjective',
     answer: '462',
-    ...extra,
   });
+  await db.pool.query('UPDATE problems SET member = $1, seq = $2 WHERE id = $3', [extra.member || null, extra.seq || null, p.id]);
   createdIds.push(p.id);
   return p;
 }
 
-const PNG = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
-  'base64'
-);
-
-test('숫자판으로 칠 수 없는 주관식 정답은 저장 전에 알려준다', async (t) => {
-  await makeProblem('정답 형식');
+test('등록 폼은 없고, 동아리원 이름 칸이 뜬다', async (t) => {
   const ui = await login(t);
   if (!ui) return;
-  await ui.page.fill('#answerText', '9분의 4');
-  assert.match(await ui.page.textContent('#answerNote'), /숫자판으로 칠 수 없습니다/);
-  await ui.page.fill('#answerText', '4/9');
-  assert.doesNotMatch(await ui.page.textContent('#answerNote'), /칠 수 없습니다/);
+  assert.equal(await ui.page.$('#problemForm'), null, '문제 등록 폼이 남아 있으면 안 됨');
+  const names = await ui.page.$$eval('.member-name', (els) => els.map((e) => e.textContent));
+  for (const name of ['김태완', '김지영', '김다연', '오현준', '구현지', '한성률']) assert.ok(names.includes(name), name);
   assert.deepEqual(ui.errors, []);
 });
 
-test('목록에서 출제를 끄면 진행 화면에서 빠지고, 다시 켜면 돌아온다', async (t) => {
-  const p = await makeProblem('켜고 끄기');
+test('이름 칸의 문제를 눌러 다음 문제로 등록하면 진행 화면에 예약되고, 취소할 수 있다', async (t) => {
+  const p = await makeProblem('다연 문제', { member: '김다연', difficulty: '상' });
   const ui = await login(t);
   if (!ui) return;
-  const row = ui.page.locator('#problemList li', { hasText: '[test-dash] 켜고 끄기' });
-  await row.locator('.btn-toggle').click();
-  await row.locator('.badge.off').waitFor();
-  assert.equal((await db.getProblem(p.id)).active, false);
-  await row.locator('.btn-toggle').click();
-  await ui.page.waitForFunction(
-    (title) => ![...document.querySelectorAll('#problemList li')].some((li) => li.textContent.includes(title) && li.classList.contains('off')),
-    '[test-dash] 켜고 끄기'
-  );
-  assert.equal((await db.getProblem(p.id)).active, true);
+  const box = ui.page.locator('.member-box', { hasText: '김다연' });
+  await box.locator('.member-item', { hasText: '[test-dash] 다연 문제' }).click();
+  await box.locator('.btn-go').click();
+  await ui.page.waitForSelector('#nextBar.on');
+  assert.match(await ui.page.textContent('#nextBody'), /다연 문제/);
+  assert.equal(Number(await db.getMeta('next_problem_id')), p.id);
+
+  await ui.page.click('#nextCancel');
+  await ui.page.waitForSelector('#nextBar:not(.on)');
+  assert.equal(await db.getMeta('next_problem_id'), null);
 });
 
-test('미리보기는 그 문제를 바로 풀이 화면에 띄운다(뺀 문제도)', async (t) => {
-  const p = await makeProblem('미리보기');
-  await db.setProblemActive(p.id, false);
+test('난이도별 차례에서 이미 낸 문제가 보이고, 여기서부터로 시작 지점을 정한다', async (t) => {
+  const a = await makeProblem('차례A', { difficulty: '중', seq: 951 });
+  const b = await makeProblem('차례B', { difficulty: '중', seq: 952 });
+  await db.setProblemConsumed(a.id, true);
+  await db.setProblemConsumed(b.id, true);
   const ui = await login(t);
   if (!ui) return;
-  const preview = ui.page; // 같은 로그인으로 연다
-  await preview.goto(baseUrl + `show.html?preview=${p.id}`);
-  await preview.waitForFunction(() => document.getElementById('solve').classList.contains('active'));
-  assert.equal(await preview.textContent('#screenLabel'), '미리보기');
-  assert.equal(await preview.textContent('#unitName'), '');
-  await preview.keyboard.press('a');
-  for (const ch of '462') await preview.keyboard.press(ch);
-  await preview.keyboard.press('Enter');
-  await preview.waitForFunction(() => document.getElementById('result').classList.contains('active'));
-  assert.equal(await preview.textContent('#verdict'), '정답');
+  const rowB = ui.page.locator('.level-row', { hasText: '[test-dash] 차례B' });
+  assert.match(await rowB.getAttribute('class'), /consumed/);
+  await rowB.locator('button', { hasText: '여기서부터' }).click();
+  await ui.page.waitForFunction(() => {
+    const row = [...document.querySelectorAll('.level-row')].find((r) => r.textContent.includes('[test-dash] 차례B'));
+    return row && !row.classList.contains('consumed');
+  });
+  assert.ok((await db.getProblem(a.id)).consumed_at, 'B 앞 차례(A)는 소진');
+  assert.equal((await db.getProblem(b.id)).consumed_at, null, 'B부터는 다시 냄');
+
+  // 한 문제만 되살리기
+  const rowA = ui.page.locator('.level-row', { hasText: '[test-dash] 차례A' });
+  await rowA.locator('button', { hasText: '되살리기' }).click();
+  await ui.page.waitForFunction(() => {
+    const row = [...document.querySelectorAll('.level-row')].find((r) => r.textContent.includes('[test-dash] 차례A'));
+    return row && !row.classList.contains('consumed');
+  });
+  assert.equal((await db.getProblem(a.id)).consumed_at, null);
 });
 
-test('사진을 여러 장 넣으면 줄줄이 채워 한꺼번에 등록하고, 실패한 줄은 이유와 함께 남는다', async (t) => {
+test('미리보기는 그 문제를 바로 풀이 화면에 띄운다', async (t) => {
+  const p = await makeProblem('미리보기', { member: '구현지' });
   const ui = await login(t);
   if (!ui) return;
-  await ui.page.setInputFiles('#image', [
-    { name: '문제A.png', mimeType: 'image/png', buffer: PNG },
-    { name: '문제B.png', mimeType: 'image/png', buffer: PNG },
-  ]);
-  await ui.page.locator('#bulkPanel').waitFor();
-  assert.equal(await ui.page.textContent('#bulkCount'), '(2장)');
-  const rows = ui.page.locator('.bulk-row');
-  assert.equal(await rows.nth(0).locator('.b-title').inputValue(), '문제A');
-  // 첫 줄은 정답을 비워 두고, 둘째 줄은 정답을 채운다(테스트 환경 Cloudinary는 가짜라 업로드가 실패한다)
-  await rows.nth(1).locator('.b-answer').fill('12');
-  await ui.page.click('#bulkSubmit');
-  await ui.page.waitForFunction(() => [...document.querySelectorAll('.bulk-status')].every((s) => s.classList.contains('error')));
-  assert.match(await rows.nth(0).locator('.bulk-status').textContent(), /숫자로/);
-  assert.match(await rows.nth(1).locator('.bulk-status').textContent(), /사진 업로드에 실패/);
-  assert.equal(await rows.count(), 2, '실패한 줄은 남아 있어야 함');
-  await ui.page.click('#bulkClear');
-  assert.equal(await ui.page.isHidden('#bulkPanel'), true);
+  await ui.page.goto(baseUrl + `show.html?preview=${p.id}`);
+  await ui.page.waitForFunction(() => document.getElementById('solve').classList.contains('active'));
+  assert.equal(await ui.page.textContent('#screenLabel'), '미리보기');
+  await ui.page.keyboard.press('a');
+  for (const ch of '462') await ui.page.keyboard.press(ch);
+  await ui.page.keyboard.press('Enter');
+  await ui.page.waitForFunction(() => document.getElementById('result').classList.contains('active'));
+  assert.equal(await ui.page.textContent('#verdict'), '정답');
+  assert.equal((await db.getProblem(p.id)).consumed_at, null, '미리보기는 소진시키면 안 됨');
 });

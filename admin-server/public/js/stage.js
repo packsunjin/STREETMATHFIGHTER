@@ -128,6 +128,11 @@
       state.problems = rows
         .filter((p) => p && p.imageUrl && p.answer !== null && p.answer !== undefined)
         .map(toQuestion);
+      // 관리 화면에서 '다음 문제로 등록'한 문제. 난이도와 상관없이 다음 판에 먼저 낸다.
+      state.next = d.next && d.next.imageUrl && d.next.answer ? toQuestion(d.next) : null;
+      state.totals = Object.fromEntries(
+        (Array.isArray(d.totals) ? d.totals : []).map((t) => [norm(t.difficulty), t]),
+      );
       state.loadError = null;
       preloadPhotos();
     } catch (e) {
@@ -145,7 +150,7 @@
   // 기다릴 일이 없고, 행사 중에 와이파이가 끊겨도 받아 둔 사진은 그대로 뜬다.
   const preloaded = new Map();
   function preloadPhotos() {
-    state.problems.forEach((p) => {
+    state.problems.concat(state.next ? [state.next] : []).forEach((p) => {
       if (preloaded.has(p.image)) return;
       const img = new Image();
       img.decoding = 'async';
@@ -168,21 +173,29 @@
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && state.wantAwake) keepAwake();
   });
+  // 아직 안 낸 문제(서버가 차례대로 준다). 방금 끝낸 문제는 서버에 알리기 전이라도 뺀다.
   function pool(level) {
-    return state.problems.filter((p, i) => p.difficulty === level && !state.used.has(p.id));
+    return state.problems.filter((p) => p.difficulty === level && !state.used.has(p.id));
   }
+  // 문제는 돌지 않는다. 차례대로 내고, 다 내면 그 난이도는 끝이다.
+  // 다시 내려면 관리 화면에서 시작 지점을 정한다.
   function pick(level) {
-    let p = pool(level);
-    if (!p.length) {
-      state.problems.filter((q) => q.difficulty === level).forEach((q) => state.used.delete(q.id));
-      p = pool(level);
-      // 한 바퀴 다 돌고 다시 섞을 때 방금 낸 문제가 바로 또 나오지 않게 한다
-      if (p.length > 1 && state.lastId != null) p = p.filter((q) => q.id !== state.lastId);
-    }
-    if (!p.length) return null;
-    const q = p[Math.floor(Math.random() * p.length)];
-    state.lastId = q.id;
-    return q;
+    return pool(level)[0] || null;
+  }
+  // 한 문제를 끝냈다(맞힘·시간 종료·정답 공개). 서버에 알려 소진시킨다. 잠깐 끊겨도
+  // 다음 판에서 같은 문제가 또 나오지 않게 화면도 따로 기억한다(used).
+  function finishProblem(q) {
+    state.used.add(q.id);
+    if (state.next && state.next.id === q.id) state.next = null;
+    if (state.preview) return; // 미리보기는 기록을 안 남긴다
+    const send = (tries) =>
+      fetch('api/show/problems/' + q.id + '/finish', { method: 'POST', credentials: 'include' }).then(
+        (r) => {
+          if (!r.ok && r.status !== 404 && tries > 0) setTimeout(() => send(tries - 1), 3000);
+        },
+        () => tries > 0 && setTimeout(() => send(tries - 1), 3000),
+      );
+    send(3);
   }
   function renderStatus() {
     const box = $('keyHelp');
@@ -192,7 +205,8 @@
       const na = (state.noAnswer || []).filter((p) => p.difficulty === l.id).length;
       const left = pool(l.id).length;
       const d = document.createElement('div');
-      d.textContent = `${l.name} (${l.key}) · ${state.loadError ? '서버 연결 실패' : n ? `${left ? left + '개' : '한 바퀴 돎'}${na ? ` (정답 없는 ${na}개 제외)` : ''}` : na ? `정답 미등록 ${na}개 — 쓸 수 없음` : '등록된 문제 없음'}`;
+      const total = (state.totals && state.totals[l.id] && state.totals[l.id].total) || n;
+      d.textContent = `${l.name} (${l.key}) · ${state.loadError ? '서버 연결 실패' : left ? `${left}개 남음 / ${total}개` : total ? '다 냈음(소진)' : na ? `정답 미등록 ${na}개 — 쓸 수 없음` : '등록된 문제 없음'}`;
       box.appendChild(d);
     });
   }
@@ -204,7 +218,8 @@
       b.style.cssText =
         'border:0;border-right:2px solid var(--color-text);background:var(--color-bg);color:var(--color-text);padding:clamp(18px,3vh,28px);display:flex;flex-direction:column;gap:12px;text-align:left;cursor:pointer;min-width:0';
       if (l.id === 'hard') b.style.borderRight = '0';
-      b.innerHTML = `<div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px"><div style="font-size:12px;letter-spacing:.12em;text-transform:uppercase">Level ${l.key}</div><div style="font-size:12px;border:2px solid currentColor;padding:2px 8px;letter-spacing:.08em">${l.key}</div></div><div style="font-family:var(--font-heading);font-size:clamp(34px,8vh,64px);font-weight:800;line-height:.95;letter-spacing:-.03em">${l.name}</div><div style="display:flex;align-items:baseline;gap:8px"><div style="font-family:var(--font-heading);font-size:clamp(20px,3.4vh,28px);font-weight:800">${fmt(l.time)}</div><div style="font-size:12px;letter-spacing:.08em">제한시간</div></div><div style="margin-top:auto;display:flex;flex-direction:column;gap:5px"><div style="font-size:12px;line-height:1.45">${l.notes[0]}</div><div style="font-size:12px;line-height:1.45">${l.notes[1]}</div></div>`;
+      b.innerHTML = `<div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px"><div style="font-size:12px;letter-spacing:.12em;text-transform:uppercase">Level ${l.key}</div><div style="font-size:12px;border:2px solid currentColor;padding:2px 8px;letter-spacing:.08em">${l.key}</div></div><div style="font-family:var(--font-heading);font-size:clamp(34px,8vh,64px);font-weight:800;line-height:.95;letter-spacing:-.03em">${l.name}</div><div style="display:flex;align-items:baseline;gap:8px"><div style="font-family:var(--font-heading);font-size:clamp(20px,3.4vh,28px);font-weight:800">${fmt(l.time)}</div><div style="font-size:12px;letter-spacing:.08em">제한시간</div></div><div style="margin-top:auto;display:flex;flex-direction:column;gap:5px"><div style="font-size:12px;line-height:1.45">${l.notes[0]}</div><div style="font-size:12px;line-height:1.45">${l.notes[1]}</div><div style="font-size:13px;font-weight:700">${pool(l.id).length ? pool(l.id).length + '문제 남음' : '다 냈음'}</div></div>`;
+      if (!pool(l.id).length && !(state.retry && state.retry.difficulty === l.id)) b.style.opacity = '0.45';
       b.onclick = () => chooseLevel(l.id);
       wrap.appendChild(b);
     });
@@ -219,15 +234,23 @@
     state.index = 0;
     if (!state.question) {
       const na = (state.noAnswer || []).filter((p) => p.difficulty === level);
+      const total = state.totals && state.totals[level] && state.totals[level].total;
       alert(
         state.loadError
           ? `문제를 불러오지 못했습니다 (${state.loadError}). 서버 연결을 확인하세요.`
           : na.length
             ? `이 난이도에 문제 ${na.length}개가 있지만 정답이 등록되어 있지 않아 쓸 수 없습니다.\n\n관리자 화면에서 정답을 넣어주세요: ${na.map((p) => p.title || '#' + p.id).join(', ')}`
-            : '이 난이도에는 등록된 문제가 없습니다.',
+            : total
+              ? '이 난이도 문제를 다 냈습니다.\n\n다시 내려면 관리 화면에서 시작 지점을 정해주세요.'
+              : '이 난이도에는 등록된 문제가 없습니다.',
       );
       return;
     }
+    showConfirm();
+  }
+  // 정해진 문제(state.question)로 제한시간 확인 화면을 띄운다
+  function showConfirm() {
+    const level = state.level;
     $('limitLabel').textContent = fmt(levelObj().time);
     $('levelName').textContent = '난이도 ' + levelObj().name;
     $('confirmStats').innerHTML =
@@ -569,7 +592,7 @@
     // 예전에는 이걸 '다음' 버튼에서 했다. 그래서 결과 화면에서 Esc로 나가면 맞힌 문제가
     // 다시 뽑혔고, '다음'이 두 번 눌리면 맞힌 문제가 '다시 풀 문제'로 잡혔다.
     if (ok || timeout) {
-      state.used.add(q.id);
+      finishProblem(q);
       if (state.retry && state.retry.id === q.id) state.retry = null;
     } else state.retry = q;
     show('result');
@@ -625,18 +648,34 @@
   }
   // 다음 사람은 난이도 고르는 화면부터 다시 시작한다.
   // 바로 풀이로 들어가면 학생이 앞으로 나오는 동안 타이머가 이미 돌아간다.
-  function next() {
+  async function next() {
     // 미리보기 탭에서는 같은 문제를 처음부터 다시 띄운다
     if (state.preview) return showSolve();
-    const q = state.question;
-    // 맞혔거나 시간이 다 된 문제는 끝난 문제다. 틀린 문제는 같은 사람이 아니라
-    // 다음 사람이 "그 문제를" 다시 푼다(화면이 그렇게 약속했다). 그래서 들고 있는다.
     state.answer = '';
     state.picked = null;
     state.correct = null;
     state.timedOut = false;
     state.elapsed = 0;
-    renderStatus();
+    await beginRound();
+  }
+  // 판 시작: 목록을 새로 받고(관리 화면에서 방금 예약한 문제도 반영), 예약된 '다음 문제'가
+  // 있으면 난이도 고르기 없이 그 문제로 바로 간다. 틀린 문제를 다음 사람이 이어 풀 때는
+  // 예전처럼 난이도 화면에서 같은 난이도를 고르면 그 문제가 다시 나온다.
+  async function beginRound() {
+    if (state.loading) return;
+    state.loading = true;
+    try {
+      await loadProblems();
+    } finally {
+      state.loading = false;
+    }
+    if (state.next && !state.retry && !state.used.has(state.next.id)) {
+      state.question = state.next;
+      state.level = state.next.difficulty;
+      beep(880, 0.06);
+      showConfirm();
+      return;
+    }
     renderLevels();
     show('difficulty');
   }
@@ -1023,21 +1062,18 @@
   $('startBtn').onclick = async () => {
     // 처음 열 때 서버가 자고 있었으면(Render 무료 플랜) 목록을 못 받은 채로 남았다.
     // 시작할 때마다 다시 받는다. 관리 화면에서 방금 고친 문제도 바로 반영된다.
-    if (state.loading) return;
-    state.loading = true;
     state.wantAwake = true;
     keepAwake();
-    try {
-      await loadProblems();
-    } finally {
-      state.loading = false;
-    }
-    renderLevels();
-    show('difficulty');
+    await beginRound();
   };
   $('diffBack').onclick = () => show('idle');
   $('confirmGo').onclick = startCountdown;
-  $('confirmBack').onclick = () => show('difficulty');
+  // 확인 화면에서 뒤로: 난이도 고르기로(예약 문제로 왔어도 난이도를 직접 고를 수 있게)
+  const backToLevels = () => {
+    renderLevels();
+    show('difficulty');
+  };
+  $('confirmBack').onclick = backToLevels;
   $('nextBtn').onclick = next;
   $('idleBtn').onclick = toIdle;
   $('muteBtn').onclick = () => {
@@ -1064,7 +1100,7 @@
       // 버튼에 적힌 대로 "뒤로" 한 칸만 간다. 예전에는 어디서든 대기 화면으로 튀었고,
       // 풀이 중에 답 패널을 닫으려고 Esc를 누르면 그 판이 통째로 날아갔다.
       if (on('difficulty')) toIdle();
-      else if (on('confirm')) show('difficulty');
+      else if (on('confirm')) backToLevels();
       else if (on('countdown')) {
         clearInterval(state.cd);
         show('confirm');

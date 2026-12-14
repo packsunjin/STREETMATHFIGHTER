@@ -1,21 +1,24 @@
-// 행사용 문제 묶음(구글 슬라이드 "스트릿매쓰파이터 문제 수합"에서 옮김).
+// 행사용 문제 묶음(구글 슬라이드 "스트릿매쓰파이터 문제 수합"에서 옮김)과 동아리원 명단.
 //
-// 사진은 admin-server/public/problem-set/에 들고 있고, 서버가 뜰 때
-// applyProblemSet()이 DB를 이 묶음으로 갈아끼운다. 갈아끼우는 건
-// PROBLEM_SET_VERSION마다 딱 한 번이다. 한 번 들어간 뒤에 관리 화면에서
-// 고치거나 더 등록한 문제는 재시작해도 건드리지 않는다.
-// 문제를 통째로 다시 바꾸려면 PROBLEM_SET 내용과 함께 버전을 올린다.
+// 문제는 관리 화면에서 등록하지 않고 여기서 관리한다(사진은 admin-server/public/problem-set/).
+// 서버가 뜰 때 syncProblemSet()이 DB를 이 목록에 맞춘다. 사진 파일 이름이 문제의 열쇠라서,
+// 내용이 바뀐 문제는 고치고, 새 문제는 넣고, 목록에서 빠진 문제는 지운다.
+// 이미 낸(소진된) 표시와 '다음 문제' 예약은 건드리지 않는다. 재배포해도 진행 상황이 그대로다.
+//
+// member: 그 동아리원에게 맡겨 둔 문제. 무작위로 안 나오고 관리 화면 그 이름 칸에 들어간다.
 
+const crypto = require('crypto');
 const { pool, ready } = require('./db');
 
-const PROBLEM_SET_VERSION = '2026-10-문제수합-3';
+// 관리 화면에 이름 칸으로 뜨는 동아리원(2학년 담당 포함, 슬라이드 표지 순서)
+const MEMBERS = ['김태완', '김지영', '김다연', '오현준', '구현지', '한성률'];
 
 // 사진이 우리 서버에 있는 문제는 image_public_id가 이 접두어로 시작한다.
-// Cloudinary에 지우라고 보내면 안 되는 표시다.
+// Cloudinary에 지우라고 보내면 안 되는 표시이자, 이 목록이 관리하는 문제라는 표시다.
 const LOCAL_IMAGE_PREFIX = 'local:';
 
-// file: 슬라이드 번호 - 1 (슬라이드 1은 표지)
-// answer: 객관식이면 '1'~'5', 주관식이면 화면 숫자판으로 칠 수 있는 형태
+// 순서가 곧 내는 차례다(난이도마다 위에서부터). 번호(제목 앞 01.)도 이 순서로 붙는다.
+// file: 사진 파일, answer: 객관식이면 '1'~'5', 주관식이면 숫자판으로 칠 수 있는 형태
 const PROBLEM_SET = [
   { file: '01.jpg', difficulty: '상', unit: '중3 수학', author: '김태완', type: 'subjective', answer: '2' },
   { file: '02.jpg', difficulty: '상', unit: '대수', author: '김다연', type: 'subjective', answer: '47' },
@@ -44,59 +47,88 @@ const PROBLEM_SET = [
   { file: '22.jpg', difficulty: '하', unit: '공통수학1', author: '오현준', type: 'subjective', answer: '29' },
 ];
 
-const META_SQL = `
-  CREATE TABLE IF NOT EXISTS app_meta (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-  );
-`;
+const keyOf = (p) => `${LOCAL_IMAGE_PREFIX}problem-set/${p.file}`;
 
-// 다른 인스턴스와 동시에 갈아끼우지 않도록 잡는 자문 잠금 번호(db.js와 다른 값)
+function rowOf(p, i) {
+  const no = String(i + 1).padStart(2, '0');
+  return {
+    title: `${no}. ${p.unit}`,
+    difficulty: p.difficulty,
+    image_path: `/problem-set/${p.file}`,
+    description: p.author ? `출제자: ${p.author}` : null,
+    question_type: p.type,
+    answer: p.answer,
+    unit: p.unit,
+    seq: i + 1,
+    member: p.member || null,
+  };
+}
+
+// 목록 내용이 바뀌었는지 알아보는 지문. 바뀌었을 때만 DB를 맞춘다.
+const PROBLEM_SET_VERSION = crypto
+  .createHash('sha1')
+  .update(JSON.stringify(PROBLEM_SET))
+  .digest('hex')
+  .slice(0, 12);
+
+// 다른 인스턴스와 동시에 맞추지 않도록 잡는 자문 잠금 번호(db.js와 다른 값)
 const PROBLEM_SET_LOCK_ID = 771103;
 
 /**
- * DB의 문제를 이 묶음으로 갈아끼운다. 이미 이 버전이 들어가 있으면 아무것도 안 한다.
- * force면 버전과 상관없이 다시 갈아끼운다.
- * 돌려주는 값: { applied, removed, inserted, removedPublicIds }
+ * DB를 이 목록에 맞춘다. 같은 내용이면 아무것도 안 한다(force면 그래도 맞춘다).
+ * 돌려주는 값: { applied, inserted, updated, removed, removedPublicIds }
  *   removedPublicIds는 지워진 문제 중 Cloudinary에 사진이 있던 것(호출한 쪽이 지운다).
  */
-async function applyProblemSet({ force = false } = {}) {
-  await ready; // problems 표가 먼저 있어야 한다
+async function syncProblemSet({ force = false } = {}) {
+  await ready; // problems·app_meta 표가 먼저 있어야 한다
   const client = await pool.connect();
   try {
     await client.query('SELECT pg_advisory_lock($1)', [PROBLEM_SET_LOCK_ID]);
-    await client.query(META_SQL);
-
-    const { rows: meta } = await client.query(
-      "SELECT value FROM app_meta WHERE key = 'problem_set'"
-    );
+    const { rows: meta } = await client.query("SELECT value FROM app_meta WHERE key = 'problem_set'");
     if (!force && meta[0] && meta[0].value === PROBLEM_SET_VERSION) {
-      return { applied: false, removed: 0, inserted: 0, removedPublicIds: [] };
+      return { applied: false, inserted: 0, updated: 0, removed: 0, removedPublicIds: [] };
     }
 
     await client.query('BEGIN');
     try {
-      const { rows: removed } = await client.query(
-        'DELETE FROM problems RETURNING image_public_id'
-      );
-      // 묶음 순서대로 created_at이 조금씩 늘어나게 넣는다(관리 목록이 뒤죽박죽이 되지 않게).
+      let inserted = 0;
+      let updated = 0;
+      const keys = [];
       for (const [i, p] of PROBLEM_SET.entries()) {
-        const no = String(i + 1).padStart(2, '0');
+        const key = keyOf(p);
+        keys.push(key);
+        const r = rowOf(p, i);
+        const values = [r.title, r.difficulty, r.image_path, r.description, r.question_type, r.answer, r.unit, r.seq, r.member, key];
+        const res = await client.query(
+          `UPDATE problems SET title = $1, difficulty = $2, image_path = $3, description = $4,
+                  question_type = $5, answer = $6, unit = $7, seq = $8, member = $9, updated_at = now()
+            WHERE image_public_id = $10`,
+          values
+        );
+        if (res.rowCount) {
+          updated += res.rowCount;
+        } else {
+          await client.query(
+            `INSERT INTO problems
+               (title, difficulty, image_path, description, question_type, answer, unit, seq, member, image_public_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+            values
+          );
+          inserted += 1;
+        }
+      }
+      // 목록에서 빠진 묶음 문제는 지운다. 관리 화면에서 따로 올린 문제(Cloudinary)는 건드리지 않는다.
+      const { rows: removed } = await client.query(
+        `DELETE FROM problems
+          WHERE image_public_id LIKE $1 AND NOT (image_public_id = ANY($2))
+          RETURNING id, image_public_id`,
+        [`${LOCAL_IMAGE_PREFIX}%`, keys]
+      );
+      // 지운 문제가 '다음 문제'로 예약돼 있었으면 예약도 푼다
+      if (removed.length) {
         await client.query(
-          `INSERT INTO problems
-             (title, difficulty, image_path, image_public_id, description, question_type, answer, unit, created_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() - make_interval(secs => $9))`,
-          [
-            `${no}. ${p.unit}`,
-            p.difficulty,
-            `/problem-set/${p.file}`,
-            `${LOCAL_IMAGE_PREFIX}problem-set/${p.file}`,
-            p.author ? `출제자: ${p.author}` : null,
-            p.type,
-            p.answer,
-            p.unit,
-            i,
-          ]
+          "DELETE FROM app_meta WHERE key = 'next_problem_id' AND value = ANY($1)",
+          [removed.map((r) => String(r.id))]
         );
       }
       await client.query(
@@ -105,15 +137,7 @@ async function applyProblemSet({ force = false } = {}) {
         [PROBLEM_SET_VERSION]
       );
       await client.query('COMMIT');
-
-      return {
-        applied: true,
-        removed: removed.length,
-        inserted: PROBLEM_SET.length,
-        removedPublicIds: removed
-          .map((r) => r.image_public_id)
-          .filter((id) => id && !id.startsWith(LOCAL_IMAGE_PREFIX)),
-      };
+      return { applied: true, inserted, updated, removed: removed.length, removedPublicIds: [] };
     } catch (err) {
       await client.query('ROLLBACK').catch(() => {});
       throw err;
@@ -125,8 +149,11 @@ async function applyProblemSet({ force = false } = {}) {
 }
 
 module.exports = {
+  MEMBERS,
   PROBLEM_SET,
   PROBLEM_SET_VERSION,
   LOCAL_IMAGE_PREFIX,
-  applyProblemSet,
+  syncProblemSet,
+  // 예전 이름(서버가 부르는 곳)
+  applyProblemSet: syncProblemSet,
 };

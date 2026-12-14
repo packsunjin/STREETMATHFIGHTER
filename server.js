@@ -15,7 +15,6 @@
 
 require('dotenv').config({ path: require('path').join(__dirname, '.env') });
 
-const path = require('path');
 const express = require('express');
 
 const adminApp = require('./admin-server/server');
@@ -45,9 +44,12 @@ app.get('/healthz', (req, res) => res.json({ ok: true }));
 // 강당 전자칠판이 여는 주소는 도메인 루트다. 리다이렉트로 넘기면 주소창이
 // /admin/show.html로 바뀌어 버리므로, 루트에서 진행 화면을 바로 내준다.
 // (express.static보다 먼저 잡아야 로그인 페이지가 아니라 진행 화면이 나온다.)
-app.get('/', (req, res) =>
-  res.sendFile(path.join(__dirname, 'admin-server', 'public', 'show.html'))
-);
+// 관리자 앱을 거쳐 내준다. 직접 sendFile 하면 관리자 앱의 보안 헤더(CSP 등)가 이 주소에만
+// 빠진다(실제로 빠져 있었다). 주소창은 그대로 /다.
+app.get('/', (req, res, next) => {
+  req.url = '/show.html';
+  adminApp(req, res, next);
+});
 
 // 같은 앱을 두 자리에 건다.
 // 루트: 진행 화면이 상대경로로 부르는 css/js/vendor/api가 여기서 잡힌다.

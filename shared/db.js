@@ -55,6 +55,24 @@ const SCHEMA_SQL = `
   ALTER TABLE problems
     ADD COLUMN IF NOT EXISTS active BOOLEAN NOT NULL DEFAULT true;
 
+  -- 문제를 내는 순서(문제 묶음의 번호). 진행 화면은 난이도마다 이 순서대로 낸다.
+  ALTER TABLE problems
+    ADD COLUMN IF NOT EXISTS seq INTEGER;
+
+  -- 이 문제를 따로 맡아 둔 동아리원 이름. 있으면 무작위로 안 나오고, 관리 화면에서
+  -- '다음 문제로 등록'했을 때만 나온다.
+  ALTER TABLE problems
+    ADD COLUMN IF NOT EXISTS member TEXT;
+
+  -- 이미 낸(소진된) 문제. 문제는 돌지 않고 소진된다. 관리 화면에서 되살릴 수 있다.
+  ALTER TABLE problems
+    ADD COLUMN IF NOT EXISTS consumed_at TIMESTAMPTZ;
+
+  CREATE TABLE IF NOT EXISTS app_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+
   CREATE INDEX IF NOT EXISTS idx_problems_difficulty ON problems (difficulty);
   CREATE INDEX IF NOT EXISTS idx_problems_unit ON problems (unit);
   CREATE INDEX IF NOT EXISTS idx_problems_difficulty_unit ON problems (difficulty, unit);
@@ -194,6 +212,67 @@ async function setProblemActive(id, active) {
   return rows[0] || null;
 }
 
+// 문제를 내는 차례: 번호(seq) 순, 번호가 없는 문제(관리 화면에서 올린 것)는 뒤에 등록 순
+const ORDER_SQL = 'COALESCE(seq, 1000000 + id), id';
+
+/** 진행 순서대로 전부(소진·예약 포함). 관리 화면과 진행 화면이 같이 쓴다. */
+async function listProblemsInOrder() {
+  await ready;
+  const { rows } = await pool.query(`SELECT * FROM problems ORDER BY ${ORDER_SQL}`);
+  return rows;
+}
+
+async function setProblemConsumed(id, consumed) {
+  await ready;
+  const { rows } = await pool.query(
+    `UPDATE problems SET consumed_at = CASE WHEN $1 THEN COALESCE(consumed_at, now()) ELSE NULL END
+     WHERE id = $2 RETURNING *`,
+    [Boolean(consumed), id]
+  );
+  return rows[0] || null;
+}
+
+/**
+ * 그 난이도의 시작 지점을 정한다. 그 문제보다 앞 차례는 전부 소진, 그 문제부터 뒤는 전부
+ * 아직 안 낸 것으로 돌린다. 동아리원에게 맡겨 둔 문제는 순서와 상관없으니 건드리지 않는다.
+ */
+async function setStartPoint(id) {
+  await ready;
+  const target = await getProblem(id);
+  if (!target || target.member) return null;
+  await pool.query(
+    `WITH ordered AS (
+       SELECT id, ROW_NUMBER() OVER (ORDER BY ${ORDER_SQL}) AS rn
+         FROM problems WHERE difficulty = $1 AND member IS NULL
+     ), pivot AS (SELECT rn FROM ordered WHERE id = $2)
+     UPDATE problems p
+        SET consumed_at = CASE WHEN o.rn < (SELECT rn FROM pivot) THEN COALESCE(p.consumed_at, now()) ELSE NULL END
+       FROM ordered o
+      WHERE p.id = o.id`,
+    [target.difficulty, id]
+  );
+  return getProblem(id);
+}
+
+async function getMeta(key) {
+  await ready;
+  const { rows } = await pool.query('SELECT value FROM app_meta WHERE key = $1', [key]);
+  return rows[0] ? rows[0].value : null;
+}
+
+async function setMeta(key, value) {
+  await ready;
+  if (value === null || value === undefined) {
+    await pool.query('DELETE FROM app_meta WHERE key = $1', [key]);
+    return;
+  }
+  await pool.query(
+    `INSERT INTO app_meta (key, value) VALUES ($1, $2)
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+    [key, String(value)]
+  );
+}
+
 async function deleteProblem(id) {
   await ready;
   const { rows } = await pool.query('DELETE FROM problems WHERE id = $1 RETURNING *', [id]);
@@ -213,4 +292,9 @@ module.exports = {
   updateProblem,
   setProblemActive,
   deleteProblem,
+  listProblemsInOrder,
+  setProblemConsumed,
+  setStartPoint,
+  getMeta,
+  setMeta,
 };
