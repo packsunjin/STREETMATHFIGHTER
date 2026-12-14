@@ -227,12 +227,29 @@
       wrap.appendChild(b);
     });
   }
-  function chooseLevel(level) {
+  async function chooseLevel(level) {
+    if (state.loading) return; // 목록을 받는 중에 또 눌린 것
     beep(880, 0.06);
-    state.level = level;
     // 앞사람이 틀린 문제가 있으면 같은 난이도에서 그 문제를 그대로 다시 낸다.
     // 난이도를 바꿨다면 그 판은 넘어간 것으로 보고 새 문제를 뽑는다.
     if (state.retry && state.retry.difficulty !== level) state.retry = null;
+    // 난이도 화면에 머무는 동안 관리 화면에서 '다음 문제로 등록'했을 수 있다. 고르는 순간
+    // 다시 확인한다. 예전에는 그 판을 그냥 지나쳐 고른 난이도의 일반 문제가 나갔다.
+    if (!state.retry) {
+      state.loading = true;
+      try {
+        await loadProblems();
+      } finally {
+        state.loading = false;
+      }
+      if (state.next && !state.used.has(state.next.id)) {
+        state.question = state.next;
+        state.level = state.next.difficulty;
+        showConfirm();
+        return;
+      }
+    }
+    state.level = level;
     state.question = state.retry && state.retry.difficulty === level ? state.retry : pick(level);
     state.index = 0;
     if (!state.question) {

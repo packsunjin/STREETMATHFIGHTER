@@ -70,8 +70,9 @@ async function openStage(t, { width = 1920, height = 1080, problems = PROBLEMS, 
   });
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  // 서버처럼: 끝낸 문제는 목록과 예약에서 빠진다
+  // 서버처럼: 끝낸 문제는 목록과 예약에서 빠진다. 예약은 테스트 중에 바꿀 수 있다(ctl.next).
   const finished = [];
+  const ctl = { next };
   await page.route('**/api/show/problems/*/finish', (route) => {
     finished.push(Number(route.request().url().match(/problems\/(\d+)\/finish/)[1]));
     route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
@@ -81,7 +82,7 @@ async function openStage(t, { width = 1920, height = 1080, problems = PROBLEMS, 
       contentType: 'application/json',
       body: JSON.stringify({
         problems: problems.filter((p) => !finished.includes(p.id)),
-        next: next && !finished.includes(next.id) ? next : null,
+        next: ctl.next && !finished.includes(ctl.next.id) ? ctl.next : null,
         totals: ['상', '중', '하'].map((d) => {
           const rows = problems.filter((p) => p.difficulty === d);
           return { difficulty: d, total: rows.length, consumed: rows.filter((p) => finished.includes(p.id)).length };
@@ -97,6 +98,7 @@ async function openStage(t, { width = 1920, height = 1080, problems = PROBLEMS, 
     page,
     errors,
     finished,
+    ctl,
     active: () => page.evaluate(() => [...document.querySelectorAll('.screen.active')].map((e) => e.id).join()),
     text: (sel) => page.textContent(sel),
     key: async (k, ms = 200) => {
@@ -112,11 +114,16 @@ async function openStage(t, { width = 1920, height = 1080, problems = PROBLEMS, 
       }
       assert.fail(`${name} 화면이 뜨지 않음(지금: ${await ui.active()})`);
     },
+    /** 난이도를 고른다. 고르는 순간 목록을 다시 받으므로(진짜 시간) 확인 화면이 뜰 때까지 기다린다 */
+    pickLevel: async (levelKey) => {
+      await ui.key(levelKey);
+      await ui.waitScreen('confirm');
+    },
     /** 대기 화면에서 난이도를 골라 풀이 화면까지 간다 */
     startLevel: async (levelKey) => {
       await ui.key('Enter', 100);
       await ui.waitScreen('difficulty');
-      await ui.key(levelKey);
+      await ui.pickLevel(levelKey);
       await ui.key('Enter', 3200); // 카운트다운
       await ui.waitScreen('solve');
     },
@@ -240,12 +247,12 @@ test('Esc는 한 칸만 뒤로 간다. 풀이 중에는 답 패널만 닫는다'
   if (!ui) return;
   await ui.key('Enter', 100);
   await ui.waitScreen('difficulty');
-  await ui.key('2');
-  assert.equal(await ui.active(), 'confirm');
+  await ui.pickLevel('2');
   await ui.key('Escape');
   assert.equal(await ui.active(), 'difficulty');
-  await ui.key('2');
+  await ui.pickLevel('2');
   await ui.key('Enter', 3200);
+  await ui.waitScreen('solve');
   await ui.key('a', 100);
   await ui.key('Escape');
   assert.equal(await ui.active(), 'solve');
@@ -278,8 +285,9 @@ test('틀리면 정답을 가리고, 다음 사람이 같은 문제를 빈 칠�
   assert.equal(await ui.text('#resultCorrect'), '—');
   await ui.key('Enter', 400); // 다음 사람
   await ui.waitScreen('difficulty');
-  await ui.key('1');
+  await ui.pickLevel('1');
   await ui.key('Enter', 3200);
+  await ui.waitScreen('solve');
   assert.equal(await ui.text('#unitName'), '대수(수열)');
   assert.equal(await ui.inked(), 0);
 });
@@ -365,6 +373,7 @@ test('문제는 돌지 않는다: 차례대로 내고, 다 내면 그 난이도�
   await ui.key('Enter', 100); // 다음 문제
   await ui.waitScreen('difficulty');
   await ui.key('1');
+  for (let i = 0; i < 100 && !dialogs.length; i += 1) await new Promise((r) => setTimeout(r, 20));
   assert.equal(await ui.active(), 'difficulty', '다 낸 난이도는 다시 돌면 안 됨');
   assert.match(dialogs.join(), /다 냈습니다/);
   assert.match(await ui.text('#keyHelp'), /하 \(1\) · 다 냈음/);
@@ -392,7 +401,7 @@ test('관리 화면에서 예약한 문제는 난이도 고르기 없이 바로 
   assert.deepEqual(ui.finished, []);
   await ui.key('Enter', 100); // 다음 사람 → 난이도 화면, 같은 난이도면 그 문제
   await ui.waitScreen('difficulty');
-  await ui.key('3');
+  await ui.pickLevel('3');
   await ui.key('Enter', 3200);
   await ui.waitScreen('solve');
   assert.equal(await ui.text('#unitName'), '공통수학2');
@@ -413,8 +422,7 @@ test('관리 화면에서 되살린 문제는 진행 화면을 새로고침하�
   ui.finished.splice(0); // 관리 화면에서 '되살리기'
   await ui.key('Enter', 100); // 다음 문제
   await ui.waitScreen('difficulty');
-  await ui.key('1');
-  assert.equal(await ui.active(), 'confirm', '되살린 문제가 이 탭에서도 다시 나와야 함');
+  await ui.pickLevel('1'); // 되살린 문제가 이 탭에서도 다시 나와야 함(안 나오면 확인 화면이 안 뜬다)
 });
 
 test('틀리면 소진되지 않는다(서버에 끝냈다고 알리지 않는다)', async (t) => {
@@ -425,4 +433,15 @@ test('틀리면 소진되지 않는다(서버에 끝냈다고 알리지 않는�
   assert.equal(await ui.text('#verdict'), '오답');
   await ui.key('Escape'); // 결과 화면에서 나가도
   assert.deepEqual(ui.finished, []);
+});
+
+test('난이도 화면에 머무는 동안 예약한 문제도 그 판에 바로 나간다', async (t) => {
+  const ui = await openStage(t);
+  if (!ui) return;
+  await ui.key('Enter', 100);
+  await ui.waitScreen('difficulty'); // 예약 없이 난이도 화면까지 왔다
+  ui.ctl.next = { id: 9302, title: '늦게 맡긴 문제', difficulty: '상', unit: '공통수학2', imageUrl: '/problem-set/04.jpg', questionType: 'subjective', answer: '38', description: null };
+  await ui.pickLevel('1'); // 하를 골라도
+  assert.equal(await ui.text('#levelName'), '난이도 상', '예약된 문제가 나가야 함');
+  assert.match(await ui.text('#confirmStats'), /공통수학2/);
 });
