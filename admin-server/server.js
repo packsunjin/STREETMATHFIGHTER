@@ -24,8 +24,13 @@ const {
   updateProblem,
   setProblemActive,
   deleteProblem,
+  listProblemsInOrder,
+  setProblemConsumed,
+  setStartPoint,
+  getMeta,
+  setMeta,
 } = require('../shared/db');
-const { applyProblemSet, LOCAL_IMAGE_PREFIX } = require('../shared/problem-set');
+const { applyProblemSet, LOCAL_IMAGE_PREFIX, MEMBERS } = require('../shared/problem-set');
 
 const PORT = process.env.ADMIN_PORT || 4000;
 const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'admin';
@@ -344,8 +349,39 @@ app.get('/api/stats/problem-counts', requireAuth, async (req, res, next) => {
 // 진행 화면은 정답을 미리 알고 있어야 한다(타이머 끝나면 그 자리에서 공개).
 // 문제 목록만은 로그인 없이 연다. 시안 진행 화면에 로그인 자리가 없어서,
 // 로그인이 풀려 있으면 문제가 0개인 채로 조용히 돌아갔다(강당에서 알아챌 방법이 없다).
-// 정답이 같이 내려가는 건 감수하기로 정했다. 나머지 show API는 그대로 로그인이 필요하다.
+// 정답이 같이 내려가는 건 감수하기로 정했다. 문제를 끝냈다는 알림(finish)도 같은 이유로 로그인 없이 받는다.
 
+// 진행 화면이 쓰는 문제 한 줄
+function toShowProblem(p) {
+  return {
+    id: p.id,
+    title: p.title,
+    difficulty: p.difficulty,
+    unit: p.unit || null,
+    imageUrl: p.image_path,
+    questionType: p.question_type,
+    answer: p.answer,
+    // 정답을 공개할 때 출제자·해설을 같이 띄운다
+    description: p.description || null,
+  };
+}
+
+// 관리 화면에서 '다음 문제로 등록'한 문제. 이미 냈거나 지워졌으면 예약을 푼다.
+const NEXT_KEY = 'next_problem_id';
+async function getNextProblem() {
+  const id = Number(await getMeta(NEXT_KEY));
+  if (!id) return null;
+  const p = await getProblem(id);
+  if (!p || p.consumed_at || !p.answer || p.active === false) {
+    await setMeta(NEXT_KEY, null);
+    return null;
+  }
+  return p;
+}
+
+// 진행 화면에 낼 문제: 차례대로(난이도마다 번호 순), 이미 낸 것과 동아리원에게 맡겨 둔 것은 뺀다.
+// 문제는 돌지 않는다. 다 내면 그 난이도는 끝이다(관리 화면에서 시작 지점을 다시 정한다).
+// 예약된 '다음 문제'는 따로 next로 준다. 진행 화면은 그 문제를 난이도와 상관없이 먼저 낸다.
 app.get('/api/show/problems', async (req, res, next) => {
   try {
     const difficulty = req.query.difficulty;
@@ -353,32 +389,144 @@ app.get('/api/show/problems', async (req, res, next) => {
       return res.status(400).json({ error: '올바르지 않은 난이도입니다.' });
     }
 
-    const problems = await listProblems({ difficulty: difficulty || undefined, activeOnly: true });
+    const all = (await listProblemsInOrder()).filter(
+      (p) => p.active !== false && (!difficulty || p.difficulty === difficulty)
+    );
+    const pool = all.filter((p) => !p.member && !p.consumed_at);
 
     // 정답이 없으면 채점을 못 하니 쇼에서 쓸 수 없다. 다만 조용히 버리면
     // 진행 화면에는 "등록된 문제 없음"으로만 뜨고 왜 그런지 알 방법이 없다.
     // 그래서 못 쓰는 문제도 같이 알려준다.
-    const usable = problems.filter((p) => p.answer);
-    const noAnswer = problems.filter((p) => !p.answer);
-
+    const nextProblem = await getNextProblem();
     res.json({
-      problems: usable.map((p) => ({
-        id: p.id,
-        title: p.title,
-        difficulty: p.difficulty,
-        unit: p.unit || null,
-        imageUrl: p.image_path,
-        questionType: p.question_type,
-        answer: p.answer,
-        // 정답을 공개할 때 출제자·해설을 같이 띄운다
-        description: p.description || null,
+      problems: pool.filter((p) => p.answer).map(toShowProblem),
+      next: nextProblem ? toShowProblem(nextProblem) : null,
+      // 난이도마다 전체/이미 낸 수(진행 화면이 "소진"을 말할 수 있게)
+      totals: DIFFICULTIES.map((d) => ({
+        difficulty: d,
+        total: all.filter((p) => p.difficulty === d && !p.member).length,
+        consumed: all.filter((p) => p.difficulty === d && !p.member && p.consumed_at).length,
       })),
-      noAnswer: noAnswer.map((p) => ({
-        id: p.id,
-        title: p.title,
-        difficulty: p.difficulty,
-      })),
+      noAnswer: pool
+        .filter((p) => !p.answer)
+        .map((p) => ({ id: p.id, title: p.title, difficulty: p.difficulty })),
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 진행 화면이 한 문제를 끝냈다(맞혔거나, 시간 종료, 정답 공개). 그 문제는 소진된다.
+// 진행 화면은 로그인 없이 돌기 때문에 이것도 로그인 없이 받는다. 대신 마구 부를 수 없게
+// 횟수를 막는다(점심시간 한 번에 문제를 수십 개 낼 일은 없다).
+const finishLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  limit: 40,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: '요청이 너무 많습니다.' },
+});
+
+app.post('/api/show/problems/:id/finish', finishLimiter, parseId, async (req, res, next) => {
+  try {
+    const problem = await setProblemConsumed(req.problemId, true);
+    if (!problem) return res.status(404).json({ error: '문제를 찾을 수 없습니다.' });
+    if (Number(await getMeta(NEXT_KEY)) === problem.id) await setMeta(NEXT_KEY, null);
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---- 관리 화면: 이름별 칸, 다음 문제 예약, 순서와 시작 지점 ----
+
+function toBoardProblem(p) {
+  return {
+    id: p.id,
+    title: p.title,
+    difficulty: p.difficulty,
+    unit: p.unit || null,
+    imageUrl: p.image_path,
+    questionType: p.question_type,
+    answer: p.answer,
+    member: p.member || null,
+    consumed: Boolean(p.consumed_at),
+    active: p.active !== false,
+  };
+}
+
+app.get('/api/board', requireAuth, async (req, res, next) => {
+  try {
+    const all = await listProblemsInOrder();
+    const nextProblem = await getNextProblem();
+    // 명단에 없는 이름이 문제에 붙어 있으면 그 이름 칸도 만든다(빠뜨리지 않게)
+    const names = [...MEMBERS];
+    all.forEach((p) => {
+      if (p.member && !names.includes(p.member)) names.push(p.member);
+    });
+    res.json({
+      // 동아리원 칸: 아직 안 낸 문제만(풀면 칸에서 빠진다)
+      members: names.map((name) => ({
+        name,
+        problems: all.filter((p) => p.member === name && !p.consumed_at).map(toBoardProblem),
+      })),
+      // 난이도별 차례(동아리원에게 맡긴 문제는 빼고). 이미 낸 것도 그대로 보여준다.
+      levels: DIFFICULTIES.map((d) => ({
+        difficulty: d,
+        problems: all.filter((p) => p.difficulty === d && !p.member).map(toBoardProblem),
+      })),
+      next: nextProblem ? toBoardProblem(nextProblem) : null,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 다음 판에 이 문제를 낸다(id: null이면 예약 취소)
+app.post('/api/board/next', requireAuth, async (req, res, next) => {
+  try {
+    const { id } = req.body || {};
+    if (id === null) {
+      await setMeta(NEXT_KEY, null);
+      return res.json({ next: null });
+    }
+    const problem = Number.isInteger(id) && id > 0 ? await getProblem(id) : null;
+    if (!problem) return res.status(404).json({ error: '문제를 찾을 수 없습니다.' });
+    if (problem.consumed_at) return res.status(400).json({ error: '이미 낸 문제입니다. 먼저 되살려주세요.' });
+    if (!problem.answer) return res.status(400).json({ error: '정답이 없는 문제는 낼 수 없습니다.' });
+    await setMeta(NEXT_KEY, problem.id);
+    res.json({ next: toBoardProblem(problem) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 그 난이도를 이 문제부터 다시 시작한다(앞 차례는 소진, 이 문제부터는 안 낸 것으로)
+app.post('/api/board/start', requireAuth, async (req, res, next) => {
+  try {
+    const { id } = req.body || {};
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: '문제 번호가 필요합니다.' });
+    const problem = await setStartPoint(id);
+    if (!problem) {
+      return res.status(400).json({ error: '시작 지점은 난이도 차례에 있는 문제로만 정할 수 있습니다.' });
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 한 문제만 소진/되살리기
+app.post('/api/board/consumed', requireAuth, async (req, res, next) => {
+  try {
+    const { id, consumed } = req.body || {};
+    if (!Number.isInteger(id) || id <= 0 || typeof consumed !== 'boolean') {
+      return res.status(400).json({ error: 'id와 consumed(true/false)가 필요합니다.' });
+    }
+    const problem = await setProblemConsumed(id, consumed);
+    if (!problem) return res.status(404).json({ error: '문제를 찾을 수 없습니다.' });
+    if (consumed && Number(await getMeta(NEXT_KEY)) === problem.id) await setMeta(NEXT_KEY, null);
+    res.json({ problem: toBoardProblem(problem) });
   } catch (err) {
     next(err);
   }

@@ -58,7 +58,7 @@ after(async () => {
 });
 
 /** 진행 화면을 연다. 시계는 가짜라서 runFor로 원하는 만큼 흘려보낸다. */
-async function openStage(t, { width = 1920, height = 1080, problems = PROBLEMS } = {}) {
+async function openStage(t, { width = 1920, height = 1080, problems = PROBLEMS, next = null } = {}) {
   if (!browser) {
     t.skip('크로미움이 없어 브라우저 테스트를 건너뜀');
     return null;
@@ -70,8 +70,25 @@ async function openStage(t, { width = 1920, height = 1080, problems = PROBLEMS }
   });
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  await page.route('**/api/show/problems*', (route) =>
-    route.fulfill({ contentType: 'application/json', body: JSON.stringify({ problems, noAnswer: [] }) })
+  // 서버처럼: 끝낸 문제는 목록과 예약에서 빠진다
+  const finished = [];
+  await page.route('**/api/show/problems/*/finish', (route) => {
+    finished.push(Number(route.request().url().match(/problems\/(\d+)\/finish/)[1]));
+    route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
+  });
+  await page.route('**/api/show/problems', (route) =>
+    route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        problems: problems.filter((p) => !finished.includes(p.id)),
+        next: next && !finished.includes(next.id) ? next : null,
+        totals: ['상', '중', '하'].map((d) => {
+          const rows = problems.filter((p) => p.difficulty === d);
+          return { difficulty: d, total: rows.length, consumed: rows.filter((p) => finished.includes(p.id)).length };
+        }),
+        noAnswer: [],
+      }),
+    })
   );
   await page.clock.install();
   await page.goto(baseUrl + 'show.html');
@@ -79,6 +96,7 @@ async function openStage(t, { width = 1920, height = 1080, problems = PROBLEMS }
   const ui = {
     page,
     errors,
+    finished,
     active: () => page.evaluate(() => [...document.querySelectorAll('.screen.active')].map((e) => e.id).join()),
     text: (sel) => page.textContent(sel),
     key: async (k, ms = 200) => {
@@ -329,4 +347,59 @@ test('마지막 10초에만 화면 가장자리 빨간 테가 켜지고, 틀렸�
   assert.equal(await ring(), false);
   assert.equal(await ui.text('#verdict'), '오답');
   assert.equal(await ui.text('#resultCredit'), '');
+});
+
+test('문제는 돌지 않는다: 차례대로 내고, 다 내면 그 난이도는 끝이라고 알려준다', async (t) => {
+  const ui = await openStage(t);
+  if (!ui) return;
+  const dialogs = [];
+  ui.page.on('dialog', (d) => {
+    dialogs.push(d.message());
+    d.dismiss();
+  });
+  // 하에는 한 문제. 맞히면 서버에 끝냈다고 알린다.
+  await ui.startLevel('1');
+  await ui.answer('462');
+  assert.equal(await ui.text('#verdict'), '정답');
+  assert.deepEqual(ui.finished, [9201]);
+  await ui.key('Enter', 100); // 다음 문제
+  await ui.waitScreen('difficulty');
+  await ui.key('1');
+  assert.equal(await ui.active(), 'difficulty', '다 낸 난이도는 다시 돌면 안 됨');
+  assert.match(dialogs.join(), /다 냈습니다/);
+  assert.match(await ui.text('#keyHelp'), /하 \(1\) · 다 냈음/);
+});
+
+test('상은 번호 순서대로 나온다', async (t) => {
+  const ui = await openStage(t);
+  if (!ui) return;
+  await ui.startLevel('3');
+  assert.equal(await ui.text('#unitName'), '미적분'); // 9001이 먼저
+});
+
+test('관리 화면에서 예약한 문제는 난이도 고르기 없이 바로 나오고, 틀리면 다음 사람이 이어 푼다', async (t) => {
+  const reserved = { id: 9301, title: '맡긴 문제', difficulty: '상', unit: '공통수학2', imageUrl: '/problem-set/04.jpg', questionType: 'subjective', answer: '38', description: null };
+  const ui = await openStage(t, { next: reserved });
+  if (!ui) return;
+  await ui.key('Enter', 100);
+  await ui.waitScreen('confirm');
+  assert.equal(await ui.text('#levelName'), '난이도 상');
+  await ui.key('Enter', 3200);
+  await ui.waitScreen('solve');
+  assert.equal(await ui.text('#unitName'), '공통수학2');
+  await ui.answer('1'); // 오답: 끝내지 않는다
+  assert.equal(await ui.text('#verdict'), '오답');
+  assert.deepEqual(ui.finished, []);
+  await ui.key('Enter', 100); // 다음 사람 → 난이도 화면, 같은 난이도면 그 문제
+  await ui.waitScreen('difficulty');
+  await ui.key('3');
+  await ui.key('Enter', 3200);
+  await ui.waitScreen('solve');
+  assert.equal(await ui.text('#unitName'), '공통수학2');
+  await ui.answer('38');
+  assert.equal(await ui.text('#verdict'), '정답');
+  assert.deepEqual(ui.finished, [9301]);
+  // 다음 판은 예약이 풀려 난이도 화면부터
+  await ui.key('Enter', 100);
+  await ui.waitScreen('difficulty');
 });
