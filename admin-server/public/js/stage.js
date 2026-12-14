@@ -182,8 +182,10 @@
   function pick(level) {
     return pool(level)[0] || null;
   }
-  // 한 문제를 끝냈다(맞힘·시간 종료·정답 공개). 서버에 알려 소진시킨다. 잠깐 끊겨도
-  // 다음 판에서 같은 문제가 또 나오지 않게 화면도 따로 기억한다(used).
+  // 한 문제를 끝냈다(맞힘·시간 종료·정답 공개). 서버에 알려 소진시킨다. 알림이 닿기 전에
+  // 다음 판이 시작돼도 같은 문제가 또 나오지 않게, 서버가 받을 때까지만 화면이 따로 기억한다(used).
+  // 서버가 받은 뒤에는 잊는다. 계속 들고 있으면 관리 화면에서 '되살리기'한 문제가 이 탭에서는
+  // 새로고침할 때까지 안 나왔다.
   function finishProblem(q) {
     state.used.add(q.id);
     if (state.next && state.next.id === q.id) state.next = null;
@@ -191,7 +193,8 @@
     const send = (tries) =>
       fetch('api/show/problems/' + q.id + '/finish', { method: 'POST', credentials: 'include' }).then(
         (r) => {
-          if (!r.ok && r.status !== 404 && tries > 0) setTimeout(() => send(tries - 1), 3000);
+          if (r.ok || r.status === 404) state.used.delete(q.id);
+          else if (tries > 0) setTimeout(() => send(tries - 1), 3000);
         },
         () => tries > 0 && setTimeout(() => send(tries - 1), 3000),
       );

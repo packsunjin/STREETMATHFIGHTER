@@ -403,3 +403,26 @@ test('관리 화면에서 예약한 문제는 난이도 고르기 없이 바로 
   await ui.key('Enter', 100);
   await ui.waitScreen('difficulty');
 });
+
+test('관리 화면에서 되살린 문제는 진행 화면을 새로고침하지 않아도 다시 나온다', async (t) => {
+  const ui = await openStage(t);
+  if (!ui) return;
+  await ui.startLevel('1');
+  await ui.answer('462');
+  assert.deepEqual(ui.finished, [9201]);
+  ui.finished.splice(0); // 관리 화면에서 '되살리기'
+  await ui.key('Enter', 100); // 다음 문제
+  await ui.waitScreen('difficulty');
+  await ui.key('1');
+  assert.equal(await ui.active(), 'confirm', '되살린 문제가 이 탭에서도 다시 나와야 함');
+});
+
+test('틀리면 소진되지 않는다(서버에 끝냈다고 알리지 않는다)', async (t) => {
+  const ui = await openStage(t);
+  if (!ui) return;
+  await ui.startLevel('1');
+  await ui.answer('1');
+  assert.equal(await ui.text('#verdict'), '오답');
+  await ui.key('Escape'); // 결과 화면에서 나가도
+  assert.deepEqual(ui.finished, []);
+});
