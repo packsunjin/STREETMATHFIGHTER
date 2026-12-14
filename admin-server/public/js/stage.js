@@ -608,30 +608,33 @@
   // 강당에 앉은 학생들이 그대로 베껴 쓴다. 맞혔거나 시간이 다 됐을 때만 공개한다.
   function showResult(ok, timeout) {
     const q = state.question;
-    // 맞혔거나 시간이 다 된 문제는 끝난 문제다. 틀린 문제는 다음 사람이 "그 문제를" 다시 푼다.
-    // 예전에는 이걸 '다음' 버튼에서 했다. 그래서 결과 화면에서 Esc로 나가면 맞힌 문제가
-    // 다시 뽑혔고, '다음'이 두 번 눌리면 맞힌 문제가 '다시 풀 문제'로 잡혔다.
-    if (ok || timeout) {
+    const gaveUp = Boolean(state.gaveUp);
+    // 끝나는 건 맞혔거나 진행자가 정답을 공개했을 때뿐이다. 그 문제는 소진된다.
+    // 틀렸거나 시간이 다 됐으면 정답을 가리고, 같은 문제를 다음 사람이 푼다(소진 안 됨).
+    // 예전에는 시간 종료에도 정답을 공개하고 소진시켰다.
+    // (끝났는지는 결과가 나오는 순간 정한다. '다음' 버튼에서 하면 Esc로 나가거나 두 번
+    // 눌렸을 때 어긋났다.)
+    const done = ok || gaveUp;
+    if (done) {
       finishProblem(q);
       if (state.retry && state.retry.id === q.id) state.retry = null;
     } else state.retry = q;
     show('result');
-    const reveal = ok || timeout;
     $('resultTyped').textContent = typedLabel();
-    $('resultCorrect').textContent = reveal ? (q.type === 'choice' ? MARK[q.correctIndex] : q.answer) : '—';
+    $('resultCorrect').textContent = done ? (q.type === 'choice' ? MARK[q.correctIndex] : q.answer) : '—';
     $('resultElapsed').textContent = fmt(state.elapsed);
     setUrgent(false);
-    $('verdict').textContent = state.gaveUp ? '정답 공개' : timeout ? '시간 종료' : ok ? '정답' : '오답';
-    // 정답을 공개할 때는 출제자·해설도 같이 보여준다(틀렸을 때는 정답과 함께 가린다)
-    $('resultCredit').textContent = reveal ? q.description || '' : '';
+    $('verdict').textContent = gaveUp ? '정답 공개' : ok ? '정답' : timeout ? '시간 종료' : '오답';
+    // 정답을 공개할 때는 출제자·해설도 같이 보여준다(가릴 때는 정답과 함께 가린다)
+    $('resultCredit').textContent = done ? q.description || '' : '';
     $('verdict').style.background = ok ? 'var(--color-accent)' : 'var(--color-text)';
-    $('prizeLabel').textContent = ok ? '상품 지급' : state.gaveUp ? '정답 공개' : timeout ? '시간 종료' : '다음 사람';
+    $('prizeLabel').textContent = ok ? '상품 지급' : gaveUp ? '정답 공개' : timeout ? '시간 종료' : '다음 사람';
     $('prizeNote').textContent = ok
       ? '정답 — 상품을 받아가세요'
-      : timeout
+      : gaveUp
         ? '정답을 확인하세요 — 다음 문제로 갑니다'
-        : '오답 — 정답은 가려 둡니다. 같은 문제를 다음 사람이 풉니다';
-    $('nextBtn').textContent = (reveal ? '다음 문제' : '다음 사람') + ' Enter';
+        : (timeout ? '시간 종료' : '오답') + ' — 정답은 가려 둡니다. 같은 문제를 다음 사람이 풉니다';
+    $('nextBtn').textContent = (done ? '다음 문제' : '다음 사람') + ' Enter';
     renderScore();
     if (ok) celebrate();
   }

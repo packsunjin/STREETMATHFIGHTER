@@ -292,14 +292,23 @@ test('틀리면 정답을 가리고, 다음 사람이 같은 문제를 빈 칠�
   assert.equal(await ui.inked(), 0);
 });
 
-test('시간이 다 되면 정답을 공개한다', async (t) => {
+test('시간이 다 되면 정답을 가리고 소진하지 않는다. 다음 사람이 같은 문제를 푼다', async (t) => {
   const ui = await openStage(t);
   if (!ui) return;
   await ui.startLevel('1');
   await ui.page.clock.runFor(92_000);
   assert.equal(await ui.active(), 'result');
   assert.equal(await ui.text('#verdict'), '시간 종료');
-  assert.equal(await ui.text('#resultCorrect'), '462');
+  assert.equal(await ui.text('#resultCorrect'), '—', '시간 종료에 정답을 까면 다음 사람이 베낀다');
+  assert.equal(await ui.text('#resultCredit'), '');
+  assert.match(await ui.text('#nextBtn'), /다음 사람/);
+  assert.deepEqual(ui.finished, [], '시간 종료는 소진이 아니다');
+  await ui.key('Enter', 100);
+  await ui.waitScreen('difficulty');
+  await ui.pickLevel('1');
+  await ui.key('Enter', 3200);
+  await ui.waitScreen('solve');
+  assert.equal(await ui.text('#unitName'), '대수(수열)');
 });
 
 test('펜 색을 바꿔 쓸 수 있다(키 2 = 빨강). 쓰는 동안 그린 것과 다시 그린 것이 같다', async (t) => {
