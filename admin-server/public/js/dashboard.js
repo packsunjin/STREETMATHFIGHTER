@@ -124,7 +124,8 @@ function renderMembers() {
     head.appendChild(el('span', 'muted', `${m.problems.length}문제`));
     box.appendChild(head);
     if (!m.problems.length) {
-      box.appendChild(el('p', 'member-empty muted', '아직 없음 — Claude에게 "이 이름에 문제 추가해줘"'));
+      // 열네 칸이 다 같은 긴 안내를 달면 화면을 다 먹는다. 짧게.
+      box.appendChild(el('p', 'member-empty muted', '비어 있음'));
     }
     m.problems.forEach((p) => {
       const queued = board.next && board.next.id === p.id;

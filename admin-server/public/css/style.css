@@ -776,7 +776,6 @@ textarea {
 .member-box {
   border-right: var(--line);
   border-bottom: var(--line);
-  min-height: 140px;
   display: flex;
   flex-direction: column;
 }

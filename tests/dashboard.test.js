@@ -75,12 +75,12 @@ async function makeProblem(title, extra = {}) {
   return p;
 }
 
-test('등록 폼은 없고, 동아리원 이름 칸이 뜬다', async (t) => {
+test('등록 폼은 없고, 역할분담표의 동아리원 14명 이름 칸이 뜬다', async (t) => {
   const ui = await login(t);
   if (!ui) return;
   assert.equal(await ui.page.$('#problemForm'), null, '문제 등록 폼이 남아 있으면 안 됨');
   const names = await ui.page.$$eval('.member-name', (els) => els.map((e) => e.textContent));
-  for (const name of ['김태완', '김지영', '김다연', '오현준', '구현지', '한성률']) assert.ok(names.includes(name), name);
+  for (const name of ['정지혜', '오현준', '이유수', '손일준', '서태흠', '김도훈', '김태완', '진승민', '박성민', '김예찬', '이유준', '구현지', '김지영', '김다연']) assert.ok(names.includes(name), name);
   assert.deepEqual(ui.errors, []);
 });
 
