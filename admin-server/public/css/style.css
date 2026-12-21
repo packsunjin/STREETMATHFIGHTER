@@ -892,3 +892,68 @@ textarea {
     border-right: 0;
   }
 }
+
+/* ================= 도전자 대기열 ================= */
+
+.queue-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.queue-current {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 20px;
+  border-bottom: var(--line);
+}
+.queue-current.on {
+  background: var(--text);
+  color: var(--bg);
+}
+.queue-current.on .btn {
+  border-color: var(--bg);
+  color: var(--bg);
+}
+.queue-current .who {
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.queue-current .meta {
+  margin-right: auto;
+}
+.queue-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.queue-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 20px;
+  border-bottom: var(--line);
+}
+.queue-row .order {
+  width: 2.4em;
+  font-weight: 800;
+  font-size: 18px;
+}
+.queue-row .who {
+  font-weight: 700;
+  min-width: 9em;
+}
+.queue-row .meta {
+  margin-right: auto;
+}
+.queue-row.finished .who {
+  text-decoration: line-through;
+  opacity: 0.5;
+}
+.queue-finished summary {
+  padding: 10px 20px;
+  cursor: pointer;
+  font-size: 13px;
+}

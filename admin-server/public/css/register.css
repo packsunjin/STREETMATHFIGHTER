@@ -1,0 +1,167 @@
+/* 공용 태블릿 등록 화면. 진행 화면과 같은 시안(먹색·빨강 한 색·2px 선·둥근 것 없음)으로,
+   손가락으로 누르기 쉽게 크게. */
+.reg-page {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+.reg-band {
+  background: var(--accent);
+  color: #fff;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-align: center;
+  padding: 12px;
+  font-size: clamp(14px, 2vw, 18px);
+}
+.reg-main {
+  flex: 1;
+  width: min(760px, 100%);
+  margin: 0 auto;
+  padding: clamp(20px, 4vh, 40px) 20px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.reg-title {
+  margin: 0;
+  font-size: clamp(40px, 8vw, 72px);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1;
+  text-align: center;
+}
+.reg-sub {
+  margin: 0;
+  text-align: center;
+  font-size: 16px;
+  color: var(--muted);
+}
+.reg-form {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.reg-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px;
+}
+.reg-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.reg-label {
+  font-size: 13px;
+  letter-spacing: 0.1em;
+  font-weight: 700;
+}
+.reg-field input {
+  width: 100%;
+  padding: 16px;
+  font-size: 24px;
+  border: var(--line-strong);
+  background: var(--paper);
+}
+.reg-field input:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+}
+.reg-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.reg-chip {
+  border: var(--line-strong);
+  background: var(--paper);
+  padding: 12px 18px;
+  font-size: 18px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.reg-levels {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border: var(--line-strong);
+}
+.reg-level {
+  border: 0;
+  border-right: var(--line-strong);
+  background: var(--paper);
+  padding: 18px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+.reg-level:last-child {
+  border-right: 0;
+}
+.reg-level strong {
+  font-size: 40px;
+  line-height: 1;
+}
+.reg-level span {
+  font-size: 13px;
+}
+/* 고른 것은 먹색으로 채운다 */
+.reg-chip.on,
+.reg-level.on {
+  background: var(--text);
+  color: var(--bg);
+}
+.reg-error {
+  margin: 0;
+  min-height: 1.4em;
+  color: var(--accent-700);
+  font-weight: 700;
+  text-align: center;
+}
+.reg-submit {
+  border: var(--line-strong);
+  background: var(--accent);
+  color: #fff;
+  font-size: 24px;
+  font-weight: 800;
+  padding: 20px;
+  cursor: pointer;
+}
+.reg-submit:disabled {
+  opacity: 0.5;
+}
+.reg-note {
+  margin: 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+}
+.reg-done {
+  justify-content: center;
+  align-items: stretch;
+  text-align: center;
+}
+.reg-done-label {
+  font-size: 18px;
+  letter-spacing: 0.2em;
+  font-weight: 700;
+  color: var(--accent-700);
+}
+.reg-done-name {
+  font-size: clamp(36px, 7vw, 60px);
+  font-weight: 800;
+}
+.reg-done-pos {
+  font-size: clamp(28px, 5vw, 44px);
+  font-weight: 800;
+  border: var(--line-strong);
+  padding: 18px;
+}
+@media (max-width: 560px) {
+  .reg-row {
+    grid-template-columns: 1fr;
+  }
+}

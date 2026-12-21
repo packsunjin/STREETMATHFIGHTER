@@ -25,6 +25,24 @@
     </div>
   </div>
 
+  <!-- 사전 등록 대기열(공용 태블릿 /register). 등록한 순서대로 진행 화면에 도전자로 나간다. -->
+  <section class="block" id="queueBlock">
+    <div class="block-head">
+      <h2 class="headline">도전자 대기열</h2>
+      <div class="queue-tools">
+        <span class="eyebrow muted" id="queueSummary"></span>
+        <a class="btn btn-sm" href="register" target="_blank" rel="noopener">등록 화면 열기</a>
+        <button class="btn btn-sm" id="queueOpenBtn">등록 마감</button>
+      </div>
+    </div>
+    <div class="queue-current" id="queueCurrent"></div>
+    <ol class="queue-list" id="queueList"></ol>
+    <details class="queue-finished">
+      <summary id="queueFinishedSummary">끝난 사람</summary>
+      <ol class="queue-list" id="queueFinished"></ol>
+    </details>
+  </section>
+
   <!-- 다음 판에 낼 문제. 진행 화면은 이 문제를 난이도 고르기 없이 먼저 낸다. -->
   <section class="next-bar" id="nextBar">
     <div class="eyebrow">다음 문제</div>

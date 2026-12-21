@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<link rel="icon" href="data:," />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>사전 등록 - 스트릿매쓰파이터</title>
+<link rel="stylesheet" href="vendor/fonts.css" />
+<link rel="stylesheet" href="css/style.css" />
+<link rel="stylesheet" href="css/register.css" />
+</head>
+<body>
+  <!-- 행사장 공용 태블릿에서 띄워 두는 등록 화면. 한 사람이 등록하면 잠깐 대기 순서를
+       보여주고 다음 사람을 위해 저절로 비운다. 로그인 없이 열린다. -->
+  <div class="reg-page">
+    <div class="reg-band">MATHQUEST · 스트릿 매쓰 파이터</div>
+
+    <main class="reg-main" id="formView">
+      <h1 class="reg-title">사전 등록</h1>
+      <p class="reg-sub">등록한 순서대로 이름을 불러요 · <span id="waitingCount">지금 대기 0명</span></p>
+
+      <form id="regForm" class="reg-form" autocomplete="off">
+        <div class="reg-row">
+          <label class="reg-field">
+            <span class="reg-label">학번</span>
+            <input id="studentNo" inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder="예: 10315" />
+          </label>
+          <label class="reg-field">
+            <span class="reg-label">이름</span>
+            <input id="name" maxlength="20" placeholder="이름" />
+          </label>
+        </div>
+
+        <div class="reg-field">
+          <span class="reg-label">도전할 과목</span>
+          <div class="reg-chips" id="subjects"></div>
+        </div>
+
+        <div class="reg-field">
+          <span class="reg-label">난이도</span>
+          <div class="reg-levels" id="levels">
+            <button type="button" class="reg-level" data-level="하"><strong>하</strong><span>제한시간 1:30</span></button>
+            <button type="button" class="reg-level" data-level="중"><strong>중</strong><span>제한시간 3:00</span></button>
+            <button type="button" class="reg-level" data-level="상"><strong>상</strong><span>제한시간 5:00</span></button>
+          </div>
+        </div>
+
+        <p class="reg-error" id="error" role="alert"></p>
+        <button type="submit" class="reg-submit" id="submitBtn">등록하기</button>
+        <p class="reg-note">이름을 불렀을 때 없으면 다음 순서로 넘어가요</p>
+      </form>
+    </main>
+
+    <main class="reg-main reg-done" id="doneView" hidden>
+      <div class="reg-done-label">등록 완료</div>
+      <div class="reg-done-name" id="doneName"></div>
+      <div class="reg-done-pos" id="donePos"></div>
+      <p class="reg-sub">이름을 부르면 앞으로 나와 주세요</p>
+      <button type="button" class="reg-submit" id="nextBtn">다음 사람 등록</button>
+    </main>
+
+    <main class="reg-main reg-done" id="closedView" hidden>
+      <h1 class="reg-title">등록 마감</h1>
+      <p class="reg-sub">지금은 등록을 받지 않습니다</p>
+    </main>
+  </div>
+  <script src="js/register.js"></script>
+</body>
+</html>

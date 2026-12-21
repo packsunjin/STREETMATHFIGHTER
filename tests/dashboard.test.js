@@ -39,6 +39,7 @@ after(async () => {
   for (const id of createdIds) await db.deleteProblem(id).catch(() => {});
   await db.setMeta('next_problem_id', null);
   await db.pool.query('UPDATE problems SET consumed_at = NULL');
+  await db.pool.query('DELETE FROM registrations');
   if (browser) await browser.close();
   if (server) await new Promise((resolve) => server.close(resolve));
   await db.pool.end();
@@ -140,4 +141,23 @@ test('미리보기는 그 문제를 바로 풀이 화면에 띄운다', async (t
   await ui.page.waitForFunction(() => document.getElementById('result').classList.contains('active'));
   assert.equal(await ui.page.textContent('#verdict'), '정답');
   assert.equal((await db.getProblem(p.id)).consumed_at, null, '미리보기는 소진시키면 안 됨');
+});
+
+test('도전자 대기열: 태블릿 등록이 순서대로 뜨고, 지금 부르기·넘기기가 된다', async (t) => {
+  await db.pool.query('DELETE FROM registrations');
+  const queue = require('../shared/queue');
+  await queue.addRegistration({ studentNo: '10315', name: '홍길동', subject: '대수', difficulty: '중' });
+  const b = await queue.addRegistration({ studentNo: '20101', name: '김철수', subject: null, difficulty: '하' });
+  const ui = await login(t);
+  if (!ui) return;
+  await ui.page.waitForSelector('.queue-row');
+  const rows = await ui.page.$$eval('#queueList .queue-row .who', (els) => els.map((e) => e.textContent));
+  assert.deepEqual(rows, ['10315 홍길동', '20101 김철수']);
+  await ui.page.locator('#queueList .queue-row', { hasText: '김철수' }).locator('button', { hasText: '지금 부르기' }).click();
+  await ui.page.waitForSelector('#queueCurrent.on');
+  assert.match(await ui.page.textContent('#queueCurrent'), /20101 김철수/);
+  await ui.page.locator('#queueCurrent button', { hasText: '넘기기' }).click();
+  await ui.page.waitForFunction(() => !document.getElementById('queueCurrent').textContent.includes('김철수'));
+  assert.equal((await queue.getRegistration(b.id)).status, 'skipped');
+  assert.deepEqual(ui.errors, []);
 });

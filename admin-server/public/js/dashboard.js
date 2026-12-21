@@ -211,7 +211,82 @@ function renderLevels() {
   });
 }
 
+/* ---- 도전자 대기열 ---- */
+let queueData = null;
+const levelText = (e) => `${e.subject || '아무 과목'} · ${e.difficulty}`;
+const timeText = (iso) => new Date(iso).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
+
+async function queueAct(id, action) {
+  if (await api(`api/queue/${id}`, { action })) loadQueue();
+}
+
+function queueButton(label, onClick, extra = '') {
+  const b = el('button', 'btn btn-sm ' + extra, label);
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+function renderQueue() {
+  const q = queueData;
+  $('queueOpenBtn').textContent = q.open ? '등록 마감하기' : '등록 다시 받기';
+  $('queueSummary').textContent = `${q.open ? '등록 받는 중' : '등록 마감'} · 대기 ${q.waiting.length}명`;
+
+  const cur = $('queueCurrent');
+  cur.innerHTML = '';
+  cur.classList.toggle('on', Boolean(q.current));
+  if (q.current) {
+    cur.appendChild(el('span', 'eyebrow', '지금 도전자'));
+    cur.appendChild(el('span', 'who', `${q.current.studentNo} ${q.current.name}`));
+    cur.appendChild(el('span', 'meta', levelText(q.current)));
+    cur.appendChild(queueButton('끝남', () => queueAct(q.current.id, 'done')));
+    cur.appendChild(queueButton('없음 · 넘기기', () => queueAct(q.current.id, 'skip')));
+  } else {
+    cur.appendChild(
+      el('span', 'muted', q.waiting.length ? '진행 화면에서 시작을 누르면 맨 앞 사람이 도전자가 됩니다.' : '기다리는 사람이 없습니다.')
+    );
+  }
+
+  const list = $('queueList');
+  list.innerHTML = '';
+  q.waiting.forEach((e, i) => {
+    const row = el('li', 'queue-row');
+    row.appendChild(el('span', 'order', `${i + 1}`));
+    row.appendChild(el('span', 'who', `${e.studentNo} ${e.name}`));
+    row.appendChild(el('span', 'meta muted', `${levelText(e)} · ${timeText(e.createdAt)} 등록`));
+    row.appendChild(queueButton('지금 부르기', () => queueAct(e.id, 'call')));
+    row.appendChild(queueButton('넘기기', () => queueAct(e.id, 'skip')));
+    row.appendChild(
+      queueButton('지우기', () => confirm(`${e.name} 등록을 지울까요?`) && queueAct(e.id, 'remove'), 'btn-danger')
+    );
+    list.appendChild(row);
+  });
+
+  const fin = $('queueFinished');
+  fin.innerHTML = '';
+  $('queueFinishedSummary').textContent = `끝난 사람 ${q.finished.length}명`;
+  q.finished.forEach((e) => {
+    const row = el('li', 'queue-row finished');
+    row.appendChild(el('span', 'order', e.status === 'skipped' ? '없음' : '끝'));
+    row.appendChild(el('span', 'who', `${e.studentNo} ${e.name}`));
+    row.appendChild(el('span', 'meta muted', levelText(e)));
+    row.appendChild(queueButton('다시 줄 세우기', () => queueAct(e.id, 'requeue')));
+    fin.appendChild(row);
+  });
+}
+
+async function loadQueue() {
+  const data = await api('api/queue');
+  if (!data) return;
+  queueData = data;
+  renderQueue();
+}
+
+$('queueOpenBtn').addEventListener('click', async () => {
+  if (await api('api/queue/open', { open: !queueData.open })) loadQueue();
+});
+
 async function load() {
+  loadQueue();
   const data = await api('api/board');
   if (!data) return;
   bounceFlag(null); // 제대로 받아왔으면 다음 만료 때 다시 한 번 보낼 수 있게 푼다
@@ -238,6 +313,10 @@ $('logoutBtn').addEventListener('click', async () => {
 setInterval(() => {
   if (document.visibilityState === 'visible') load();
 }, 15000);
+// 대기열은 태블릿에서 계속 들어오니 더 자주(5초)
+setInterval(() => {
+  if (document.visibilityState === 'visible') loadQueue();
+}, 5000);
 
 (async function boot() {
   try {

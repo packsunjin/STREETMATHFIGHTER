@@ -96,6 +96,43 @@
   function melody(notes, step, type) {
     notes.forEach((f, i) => setTimeout(() => beep(f, i === notes.length - 1 ? 0.35 : 0.12, type), i * step));
   }
+  // ---- 사전 등록 도전자 ----
+  // 공용 태블릿에서 등록한 순서대로 한 명씩 '지금 도전자'가 된다. 도전자가 있으면 그 사람이
+  // 고른 난이도(와 과목)로 바로 시작하고, 한 판이 끝나면(맞히든 틀리든) 다음 사람으로 넘긴다.
+  function applyChallenger(d) {
+    if (!d || !('challenger' in d)) return;
+    state.challenger = d.challenger ? { ...d.challenger, difficulty: norm(d.challenger.difficulty) } : null;
+    state.upNext = d.upNext || null;
+    renderChallenger();
+  }
+  const personLabel = (c) => (c ? `${c.studentNo} ${c.name}` : '');
+  function renderChallenger() {
+    const c = state.preview ? null : state.challenger;
+    $('challengerName').textContent = c ? '도전자 ' + personLabel(c) : '';
+    $('confirmChallenger').textContent = c ? '도전자 · ' + personLabel(c) : '';
+    $('skipChallenger').hidden = !c;
+  }
+  async function advanceChallenger(body) {
+    if (state.preview) return;
+    try {
+      const r = await fetch('api/show/challenger/advance', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body || {}),
+      });
+      if (r.ok) applyChallenger(await r.json());
+    } catch (e) {
+      // 연결이 잠깐 끊겨도 진행은 계속된다. 다음 판에 목록을 받을 때 다시 맞춰진다.
+    }
+  }
+  // 도전자가 고른 과목의 문제가 그 난이도에 남아 있으면 그것부터, 없으면 차례대로
+  const baseUnit = (u) => String(u || '').replace(/\s*\(.*\)\s*$/, '').trim();
+  function pickFor(level, subject) {
+    const p = pool(level);
+    return (subject && p.find((q) => baseUnit(q.unit) === subject)) || p[0] || null;
+  }
+
   // 서버가 주는 문제 한 줄을 화면이 쓰는 모양으로
   function toQuestion(p) {
     const type = p.questionType === 'objective' ? 'choice' : 'short';
@@ -130,6 +167,7 @@
         .map(toQuestion);
       // 관리 화면에서 '다음 문제로 등록'한 문제. 난이도와 상관없이 다음 판에 먼저 낸다.
       state.next = d.next && d.next.imageUrl && d.next.answer ? toQuestion(d.next) : null;
+      applyChallenger(d);
       state.totals = Object.fromEntries(
         (Array.isArray(d.totals) ? d.totals : []).map((t) => [norm(t.difficulty), t]),
       );
@@ -350,10 +388,6 @@
     $('gauge').style.width = Math.max(0, (state.remain / levelObj().time) * 100) + '%';
     $('modeLabel').textContent = state.question.type === 'choice' ? '객관식' : '주관식';
     $('unitName').textContent = state.question.unit || '';
-    renderScore();
-  }
-  function renderScore() {
-    $('scoreLabel').textContent = '정답 ' + Math.floor((state.score || 0) / 10);
   }
   // 확대/축소에 위 한계를 두지 않는다. 강당 뒤에서 안 보이면 얼마든지 키운다.
   // 아래로만 바닥을 둔다(0%가 되면 사진이 사라져서 되돌릴 방법이 없다).
@@ -582,7 +616,6 @@
       !timeout &&
       (q.type === 'choice' ? state.picked === q.correctIndex : sameAnswer(state.answer, q.answer));
     state.correct = ok;
-    state.score = (state.score || 0) + (ok ? 10 : 0);
     $('gradingMode').textContent = q.type === 'choice' ? '객관식' : '주관식';
     $('gradingAnswer').textContent = typedLabel();
     $('gradingElapsed').textContent = fmt(state.elapsed);
@@ -629,7 +662,15 @@
       ? '정답 — 상품을 받아가세요'
       : (timeout ? '시간 종료' : '오답') + ' — 정답은 가려 둡니다. 같은 문제를 다음 사람이 풉니다';
     $('nextBtn').textContent = (done ? '다음 문제' : '다음 사람') + ' Enter';
-    renderScore();
+    // 도전자는 한 판에 한 번. 맞히든 틀리든 다음 사람으로 넘기고, 그 사람을 미리 알려준다.
+    $('nextChallenger').textContent = '';
+    if (state.challenger && !state.preview) {
+      const finished = state.challenger.id;
+      // 다음 판은 이 넘기기가 끝난 뒤에 시작한다(빨리 누르면 끝난 사람이 또 도전자로 잡혔다)
+      state.advancing = advanceChallenger({ finishedId: finished }).then(() => {
+        $('nextChallenger').textContent = state.challenger ? '다음 도전자 · ' + personLabel(state.challenger) : '';
+      });
+    }
     if (ok) celebrate();
   }
   // 정답 연출: 평면 색종이가 1.8초 쏟아지고 팡파레가 울린다. 시안대로 둥근 것도 그림자도 없다.
@@ -682,16 +723,33 @@
     if (state.loading) return;
     state.loading = true;
     try {
+      await state.advancing;
       await loadProblems();
     } finally {
       state.loading = false;
     }
+    // 도전자가 없고 기다리는 사람이 있으면 다음 사람을 부른다
+    if (!state.challenger && state.upNext) await advanceChallenger({});
     if (state.next && !state.retry && !state.used.has(state.next.id)) {
       state.question = state.next;
       state.level = state.next.difficulty;
       beep(880, 0.06);
       showConfirm();
       return;
+    }
+    // 도전자가 고른 난이도로 바로 간다. 앞사람이 틀린 문제가 같은 난이도면 그 문제를 이어 푼다.
+    if (state.challenger) {
+      const level = state.challenger.difficulty;
+      if (state.retry && state.retry.difficulty !== level) state.retry = null;
+      const q = state.retry || pickFor(level, state.challenger.subject);
+      if (q) {
+        state.question = q;
+        state.level = level;
+        beep(880, 0.06);
+        showConfirm();
+        return;
+      }
+      alert(`${personLabel(state.challenger)}이(가) 고른 난이도(${LEVELS.find((l) => l.id === level).name}) 문제를 다 냈습니다.\n다른 난이도를 골라주세요.`);
     }
     renderLevels();
     show('difficulty');
@@ -1074,6 +1132,12 @@
     show('difficulty');
   };
   $('confirmBack').onclick = backToLevels;
+  // 이름을 불렀는데 없으면 넘기고 다음 사람으로
+  $('skipChallenger').onclick = async () => {
+    if (!state.challenger) return;
+    await advanceChallenger({ finishedId: state.challenger.id, as: 'skipped' });
+    await beginRound();
+  };
   $('nextBtn').onclick = next;
   $('idleBtn').onclick = toIdle;
   $('muteBtn').onclick = () => {
