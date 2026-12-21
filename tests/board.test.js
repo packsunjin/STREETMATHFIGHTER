@@ -105,7 +105,7 @@ test('동아리원 칸의 문제는 무작위로 안 나오고, 다음 문제로
   let board = (await agent.get('/api/board')).body;
   const box = board.members.find((m) => m.name === '김다연');
   assert.ok(box.problems.some((p) => p.id === mine.id));
-  assert.equal(board.members.length >= 6, true);
+  assert.equal(board.members.length >= 14, true);
 
   const queued = await agent.post('/api/board/next').send({ id: mine.id });
   assert.equal(queued.status, 200);
