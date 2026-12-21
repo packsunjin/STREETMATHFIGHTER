@@ -27,7 +27,7 @@ test('묶음의 사진이 전부 있고, 객관식 정답은 1~5, 주관식은 �
     assert.ok(db.DIFFICULTIES.includes(p.difficulty));
     assert.ok(p.answer, `${p.file} 정답이 비어 있음`);
     if (p.type === 'objective') assert.ok(db.OBJECTIVE_CHOICES.includes(p.answer), p.file);
-    else assert.match(p.answer, /^-?\d*\.?\d+(\/-?\d*\.?\d+)?$/, p.file);
+    else assert.match(p.answer, /^-?(\d*\.?\d+(\/-?\d*\.?\d+)?π?|π)$/, p.file);
     if (p.member) assert.ok(MEMBERS.includes(p.member), `${p.file}의 ${p.member}는 명단에 없음`);
   }
   assert.equal(new Set(PROBLEM_SET.map((p) => p.file)).size, PROBLEM_SET.length, '사진 파일이 겹침');

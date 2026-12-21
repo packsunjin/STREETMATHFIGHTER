@@ -198,7 +198,8 @@ app.use('/stats', express.static(path.join(__dirname, 'admin-dashboard-app', 'di
 // 진행 화면 숫자판에 있는 것(숫자 . / -)으로 칠 수 있는 답: 정수, 소수, 분수, 음수.
 // "9분의 4"나 "③"처럼 숫자판으로 칠 수 없는 정답이 들어가면 학생이 맞게 풀어도
 // 정답을 입력할 방법이 없다. 실제로 문제 수합 슬라이드에 "9분의 4"가 있었다.
-const KEYPAD_ANSWER = /^-?\d*\.?\d+(\/-?\d*\.?\d+)?$/;
+// π가 붙는 답(25π)도 숫자판 π 키로 칠 수 있다.
+const KEYPAD_ANSWER = /^-?(\d*\.?\d+(\/-?\d*\.?\d+)?π?|π)$/;
 
 // 정답 문자열 정규화. 미입력이면 null(채점 기능 없음), 객관식이면 1~5만 허용.
 function normalizeAnswer(questionType, rawAnswer) {
@@ -402,8 +403,6 @@ app.get('/api/show/problems', async (req, res, next) => {
     res.json({
       problems: pool.filter((p) => p.answer).map(toShowProblem),
       next: nextProblem ? toShowProblem(nextProblem) : null,
-      // 사전 등록 대기열: 지금 도전자와 그다음 사람(진행 화면이 이름을 부르고, 도전자가 고른 난이도로 시작한다)
-      ...(await challengerInfo()),
       // 난이도마다 전체/이미 낸 수(진행 화면이 "소진"을 말할 수 있게)
       totals: DIFFICULTIES.map((d) => ({
         difficulty: d,
@@ -442,7 +441,8 @@ app.post('/api/show/problems/:id/finish', finishLimiter, parseId, async (req, re
   }
 });
 
-// ---- 사전 등록(공용 태블릿)과 도전자 대기열 ----
+// ---- 사전 등록(공용 태블릿) ----
+// 확인용 명단이다. 진행 화면과는 연결하지 않는다(누가 등록했는지 관리 화면에서 보고 부른다).
 
 const REGISTER_OPEN_KEY = 'register_open';
 const isRegisterOpen = async () => (await getMeta(REGISTER_OPEN_KEY)) !== 'false'; // 기본은 받는다
@@ -458,19 +458,6 @@ async function registerSubjects() {
       if (base && !subjects.includes(base)) subjects.push(base);
     });
   return subjects;
-}
-
-const publicChallenger = (e) =>
-  e && { id: e.id, name: e.name, studentNo: e.studentNo, subject: e.subject, difficulty: e.difficulty };
-
-async function challengerInfo() {
-  const current = await queue.getCurrent();
-  const waiting = await queue.listWaiting();
-  return {
-    challenger: publicChallenger(current),
-    upNext: waiting[0] ? { name: waiting[0].name, studentNo: waiting[0].studentNo } : null,
-    waitingCount: waiting.length,
-  };
 }
 
 // 공용 태블릿에서 학교 전체가 같은 공인 IP로 들어오므로 넉넉하게 잡는다(막는 건 마구잡이 호출뿐)
@@ -528,21 +515,6 @@ app.post('/api/register', registerLimiter, async (req, res, next) => {
     }
     const entry = await queue.addRegistration({ studentNo, name, subject, difficulty });
     res.status(201).json({ id: entry.id, position: await queue.positionOf(entry.id) });
-  } catch (err) {
-    next(err);
-  }
-});
-
-// 진행 화면: 도전자가 없으면 다음 대기자를 부르고(finishedId 없음), 도전이 끝나면 다음 사람으로
-// 넘긴다(finishedId, as=done/skipped). 진행 화면이 로그인 없이 돌아서 이것도 로그인 없이 받는다.
-app.post('/api/show/challenger/advance', finishLimiter, async (req, res, next) => {
-  try {
-    const { finishedId, as } = req.body || {};
-    if (finishedId != null && (!Number.isInteger(finishedId) || finishedId <= 0)) {
-      return res.status(400).json({ error: 'finishedId가 올바르지 않습니다.' });
-    }
-    await queue.advance({ finishedId: finishedId ?? null, as: as === 'skipped' ? 'skipped' : 'done' });
-    res.json(await challengerInfo());
   } catch (err) {
     next(err);
   }

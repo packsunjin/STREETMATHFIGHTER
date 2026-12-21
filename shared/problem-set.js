@@ -1,4 +1,5 @@
 // 행사용 문제 묶음(구글 슬라이드 "스트릿매쓰파이터 문제 수합"에서 옮김)과 동아리원 명단.
+// 슬라이드 16~22는 하에서 중으로 바뀌었고, 31~50에 하 추가 문제 20개가 들어왔다(12월 21일 반영).
 //
 // 문제는 관리 화면에서 등록하지 않고 여기서 관리한다(사진은 admin-server/public/problem-set/).
 // 서버가 뜰 때 syncProblemSet()이 DB를 이 목록에 맞춘다. 사진 파일 이름이 문제의 열쇠라서,
@@ -53,15 +54,36 @@ const PROBLEM_SET = [
   { file: '14.jpg', difficulty: '중', unit: '기하', author: '', type: 'objective', answer: '4' },
   { file: '15.jpg', difficulty: '중', unit: '기하', author: '', type: 'subjective', answer: '10' },
   // 슬라이드에는 0.8로 적혀 있지만 0.064 = 0.4³이라 실수인 세제곱근은 0.4다.
-  { file: '16.jpg', difficulty: '하', unit: '대수', author: '구현지', type: 'subjective', answer: '0.4' },
-  { file: '17.jpg', difficulty: '하', unit: '공통수학1', author: '김다연', type: 'objective', answer: '2' },
-  { file: '18.jpg', difficulty: '하', unit: '공통수학1', author: '구현지', type: 'objective', answer: '4' },
-  { file: '19.jpg', difficulty: '하', unit: '공통수학2', author: '구현지', type: 'objective', answer: '4' },
-  { file: '20.jpg', difficulty: '하', unit: '대수(수열)', author: '김지영', type: 'subjective', answer: '462' },
-  // 김지영(중)·김다연(하) 두 슬라이드에 똑같이 들어 있던 문제라 한 번만 낸다.
-  // 그래프에서 최댓값·최솟값·주기만 읽으면 되는 문제라 하에 둔다.
-  { file: '21.jpg', difficulty: '하', unit: '대수(삼각함수)', author: '김지영, 김다연', type: 'objective', answer: '1' },
-  { file: '22.jpg', difficulty: '하', unit: '공통수학1', author: '오현준', type: 'subjective', answer: '29' },
+  { file: '16.jpg', difficulty: '중', unit: '대수', author: '구현지', type: 'subjective', answer: '0.4' },
+  { file: '17.jpg', difficulty: '중', unit: '공통수학1', author: '김다연', type: 'objective', answer: '2' },
+  { file: '18.jpg', difficulty: '중', unit: '공통수학1', author: '구현지', type: 'objective', answer: '4' },
+  { file: '19.jpg', difficulty: '중', unit: '공통수학2', author: '구현지', type: 'objective', answer: '4' },
+  { file: '20.jpg', difficulty: '중', unit: '대수(수열)', author: '김지영', type: 'subjective', answer: '462' },
+  // 김지영·김다연 두 슬라이드에 똑같이 들어 있던 문제라 한 번만 낸다.
+  { file: '21.jpg', difficulty: '중', unit: '대수(삼각함수)', author: '김지영, 김다연', type: 'objective', answer: '1' },
+  { file: '22.jpg', difficulty: '중', unit: '공통수학1', author: '오현준', type: 'subjective', answer: '29' },
+  // 슬라이드 31~50 '추가 문제 1~20'(하: 암산·도형·규칙 찾기). 도형 8·13번 정답은 슬라이드에
+  // 120°·90°로 적혀 있지만 숫자판에 ° 가 없어 숫자만 받는다. 11번(25π)은 숫자판 π 키로 친다.
+  { file: 'a01.jpg', difficulty: '하', unit: '암산', author: '', type: 'subjective', answer: '1200' },
+  { file: 'a02.jpg', difficulty: '하', unit: '암산', author: '', type: 'subjective', answer: '9801' },
+  { file: 'a03.jpg', difficulty: '하', unit: '암산', author: '', type: 'subjective', answer: '210' },
+  { file: 'a04.jpg', difficulty: '하', unit: '암산', author: '', type: 'subjective', answer: '4000' },
+  { file: 'a05.jpg', difficulty: '하', unit: '암산', author: '', type: 'subjective', answer: '120' },
+  { file: 'a06.jpg', difficulty: '하', unit: '암산', author: '', type: 'subjective', answer: '4747' },
+  { file: 'a07.jpg', difficulty: '하', unit: '암산', author: '', type: 'subjective', answer: '240' },
+  { file: 'a08.jpg', difficulty: '하', unit: '도형', author: '', type: 'subjective', answer: '120' },
+  { file: 'a09.jpg', difficulty: '하', unit: '도형', author: '', type: 'subjective', answer: '10' },
+  { file: 'a10.jpg', difficulty: '하', unit: '도형', author: '', type: 'subjective', answer: '20' },
+  { file: 'a11.jpg', difficulty: '하', unit: '도형', author: '', type: 'subjective', answer: '25π' },
+  { file: 'a12.jpg', difficulty: '하', unit: '도형', author: '', type: 'subjective', answer: '5' },
+  { file: 'a13.jpg', difficulty: '하', unit: '도형', author: '', type: 'subjective', answer: '90' },
+  { file: 'a14.jpg', difficulty: '하', unit: '도형', author: '', type: 'subjective', answer: '30' },
+  { file: 'a15.jpg', difficulty: '하', unit: '규칙 찾기', author: '', type: 'subjective', answer: '21' },
+  { file: 'a16.jpg', difficulty: '하', unit: '규칙 찾기', author: '', type: 'subjective', answer: '42' },
+  { file: 'a17.jpg', difficulty: '하', unit: '규칙 찾기', author: '', type: 'subjective', answer: '65' },
+  { file: 'a18.jpg', difficulty: '하', unit: '규칙 찾기', author: '', type: 'subjective', answer: '17' },
+  { file: 'a19.jpg', difficulty: '하', unit: '규칙 찾기', author: '', type: 'subjective', answer: '22' },
+  { file: 'a20.jpg', difficulty: '하', unit: '규칙 찾기', author: '', type: 'subjective', answer: '9' },
 ];
 
 const keyOf = (p) => `${LOCAL_IMAGE_PREFIX}problem-set/${p.file}`;
