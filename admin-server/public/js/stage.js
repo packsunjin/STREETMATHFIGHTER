@@ -96,45 +96,6 @@
   function melody(notes, step, type) {
     notes.forEach((f, i) => setTimeout(() => beep(f, i === notes.length - 1 ? 0.35 : 0.12, type), i * step));
   }
-  // ---- 사전 등록 도전자 ----
-  // 공용 태블릿에서 등록한 순서대로 한 명씩 '지금 도전자'가 된다. 도전자가 있으면 그 사람이
-  // 고른 난이도(와 과목)로 바로 시작하고, 한 판이 끝나면(맞히든 틀리든) 다음 사람으로 넘긴다.
-  function applyChallenger(d) {
-    if (!d || !('challenger' in d)) return;
-    state.reservationOnly = Boolean(d.reservationOnly);
-    state.waitingCount = d.waitingCount || 0;
-    state.challenger = d.challenger ? { ...d.challenger, difficulty: norm(d.challenger.difficulty) } : null;
-    state.upNext = d.upNext || null;
-    renderChallenger();
-  }
-  const personLabel = (c) => (c ? `${c.studentNo} ${c.name}` : '');
-  function renderChallenger() {
-    const c = state.preview ? null : state.challenger;
-    $('challengerName').textContent = c ? '도전자 ' + personLabel(c) : '';
-    $('confirmChallenger').textContent = c ? '도전자 · ' + personLabel(c) : '';
-    $('skipChallenger').hidden = !c;
-  }
-  async function advanceChallenger(body) {
-    if (state.preview) return;
-    try {
-      const r = await fetch('api/show/challenger/advance', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body || {}),
-      });
-      if (r.ok) applyChallenger(await r.json());
-    } catch (e) {
-      // 연결이 잠깐 끊겨도 진행은 계속된다. 다음 판에 목록을 받을 때 다시 맞춰진다.
-    }
-  }
-  // 도전자가 고른 과목의 문제가 그 난이도에 남아 있으면 그것부터, 없으면 차례대로
-  const baseUnit = (u) => String(u || '').replace(/\s*\(.*\)\s*$/, '').trim();
-  function pickFor(level, subject) {
-    const p = pool(level);
-    return (subject && p.find((q) => baseUnit(q.unit) === subject)) || p[0] || null;
-  }
-
   // 서버가 주는 문제 한 줄을 화면이 쓰는 모양으로
   function toQuestion(p) {
     const type = p.questionType === 'objective' ? 'choice' : 'short';
@@ -169,7 +130,6 @@
         .map(toQuestion);
       // 관리 화면에서 '다음 문제로 등록'한 문제. 난이도와 상관없이 다음 판에 먼저 낸다.
       state.next = d.next && d.next.imageUrl && d.next.answer ? toQuestion(d.next) : null;
-      applyChallenger(d);
       state.totals = Object.fromEntries(
         (Array.isArray(d.totals) ? d.totals : []).map((t) => [norm(t.difficulty), t]),
       );
@@ -222,7 +182,7 @@
   function pick(level) {
     return pool(level)[0] || null;
   }
-  // 한 문제를 끝냈다(맞혔다). 서버에 알려 소진시킨다. 알림이 닿기 전에
+  // 한 문제를 끝냈다(맞힘·시간 종료·정답 공개). 서버에 알려 소진시킨다. 알림이 닿기 전에
   // 다음 판이 시작돼도 같은 문제가 또 나오지 않게, 서버가 받을 때까지만 화면이 따로 기억한다(used).
   // 서버가 받은 뒤에는 잊는다. 계속 들고 있으면 관리 화면에서 '되살리기'한 문제가 이 탭에서는
   // 새로고침할 때까지 안 나왔다.
@@ -252,18 +212,6 @@
       d.textContent = `${l.name} (${l.key}) · ${state.loadError ? '서버 연결 실패' : left ? `${left}개 남음 / ${total}개` : total ? '다 냈음(소진)' : na ? `정답 미등록 ${na}개 — 쓸 수 없음` : '등록된 문제 없음'}`;
       box.appendChild(d);
     });
-    if (state.challenger || state.upNext) $('idleNotice').textContent = '';
-    // 예약제면 대기열도 같이(진행자가 다음에 누구를 부를지 보이게)
-    if (state.reservationOnly || state.challenger || state.waitingCount) {
-      const q = document.createElement('div');
-      q.style.cssText = 'margin-top:6px;padding-top:6px;border-top:2px solid var(--color-divider);font-weight:700';
-      q.textContent = state.challenger
-        ? `지금 도전자 ${personLabel(state.challenger)} · 대기 ${state.waitingCount}명`
-        : state.upNext
-          ? `다음 도전자 ${personLabel(state.upNext)} · 대기 ${state.waitingCount}명`
-          : '사전 등록 대기 0명';
-      box.appendChild(q);
-    }
   }
   function renderLevels() {
     const wrap = $('levels');
@@ -368,6 +316,8 @@
     setTool('pen');
     $('answerPanel').style.display = 'none';
     $('answerOpenWrap').style.display = 'flex';
+    state.gaveUp = false;
+    armReveal(false);
     makeChoices();
     renderAnswer();
     updateSolveUI();
@@ -650,14 +600,16 @@
     }, 120);
   }
   // 오답이면 정답을 가린다. 같은 문제를 다음 사람이 푸는데 여기서 답을 띄우면
-  // 강당에 앉은 학생들이 그대로 베껴 쓴다. 정답은 맞혔을 때만 보인다.
+  // 강당에 앉은 학생들이 그대로 베껴 쓴다. 맞혔거나 시간이 다 됐을 때만 공개한다.
   function showResult(ok, timeout) {
     const q = state.question;
-    // 문제가 끝나는(소진되는) 건 맞혔을 때뿐이다. 틀렸거나 시간이 다 됐으면 정답을 가리고,
-    // 같은 문제를 다음 사람이 푼다. (진행자가 정답을 공개하고 넘어가는 버튼은 뺐다.)
-    // 끝났는지는 결과가 나오는 순간 정한다. '다음' 버튼에서 하면 Esc로 나가거나 두 번
-    // 눌렸을 때 어긋났다.
-    const done = ok;
+    const gaveUp = Boolean(state.gaveUp);
+    // 끝나는 건 맞혔거나 진행자가 정답을 공개했을 때뿐이다. 그 문제는 소진된다.
+    // 틀렸거나 시간이 다 됐으면 정답을 가리고, 같은 문제를 다음 사람이 푼다(소진 안 됨).
+    // 예전에는 시간 종료에도 정답을 공개하고 소진시켰다.
+    // (끝났는지는 결과가 나오는 순간 정한다. '다음' 버튼에서 하면 Esc로 나가거나 두 번
+    // 눌렸을 때 어긋났다.)
+    const done = ok || gaveUp;
     if (done) {
       finishProblem(q);
       if (state.retry && state.retry.id === q.id) state.retry = null;
@@ -667,24 +619,17 @@
     $('resultCorrect').textContent = done ? (q.type === 'choice' ? MARK[q.correctIndex] : q.answer) : '—';
     $('resultElapsed').textContent = fmt(state.elapsed);
     setUrgent(false);
-    $('verdict').textContent = ok ? '정답' : timeout ? '시간 종료' : '오답';
-    // 맞혔을 때는 출제자·해설도 같이 보여준다(가릴 때는 정답과 함께 가린다)
+    $('verdict').textContent = gaveUp ? '정답 공개' : ok ? '정답' : timeout ? '시간 종료' : '오답';
+    // 정답을 공개할 때는 출제자·해설도 같이 보여준다(가릴 때는 정답과 함께 가린다)
     $('resultCredit').textContent = done ? q.description || '' : '';
     $('verdict').style.background = ok ? 'var(--color-accent)' : 'var(--color-text)';
-    $('prizeLabel').textContent = ok ? '상품 지급' : timeout ? '시간 종료' : '다음 사람';
+    $('prizeLabel').textContent = ok ? '상품 지급' : gaveUp ? '정답 공개' : timeout ? '시간 종료' : '다음 사람';
     $('prizeNote').textContent = ok
       ? '정답 — 상품을 받아가세요'
-      : (timeout ? '시간 종료' : '오답') + ' — 정답은 가려 둡니다. 같은 문제를 다음 사람이 풉니다';
+      : gaveUp
+        ? '정답을 확인하세요 — 다음 문제로 갑니다'
+        : (timeout ? '시간 종료' : '오답') + ' — 정답은 가려 둡니다. 같은 문제를 다음 사람이 풉니다';
     $('nextBtn').textContent = (done ? '다음 문제' : '다음 사람') + ' Enter';
-    // 도전자는 한 판에 한 번. 맞히든 틀리든 다음 사람으로 넘기고, 그 사람을 미리 알려준다.
-    $('nextChallenger').textContent = '';
-    if (state.challenger && !state.preview) {
-      const finished = state.challenger.id;
-      // 다음 판은 이 넘기기가 끝난 뒤에 시작한다(빨리 누르면 끝난 사람이 또 도전자로 잡혔다)
-      state.advancing = advanceChallenger({ finishedId: finished }).then(() => {
-        $('nextChallenger').textContent = state.challenger ? '다음 도전자 · ' + personLabel(state.challenger) : '';
-      });
-    }
     if (ok) celebrate();
   }
   // 정답 연출: 평면 색종이가 1.8초 쏟아지고 팡파레가 울린다. 시안대로 둥근 것도 그림자도 없다.
@@ -737,40 +682,16 @@
     if (state.loading) return;
     state.loading = true;
     try {
-      await state.advancing;
       await loadProblems();
     } finally {
       state.loading = false;
     }
-    // 도전자가 없고 기다리는 사람이 있으면 다음 사람을 부른다
-    if (!state.challenger && state.upNext) await advanceChallenger({});
-    // 예약제: 등록한 도전자가 없으면 시작하지 않는다(대기 화면에 안내만)
-    if (state.reservationOnly && !state.challenger && !state.preview) {
-      toIdle();
-      $('idleNotice').textContent = '등록한 도전자가 없습니다 — 태블릿에서 먼저 등록해 주세요';
-      return;
-    }
-    $('idleNotice').textContent = '';
     if (state.next && !state.retry && !state.used.has(state.next.id)) {
       state.question = state.next;
       state.level = state.next.difficulty;
       beep(880, 0.06);
       showConfirm();
       return;
-    }
-    // 도전자가 고른 난이도로 바로 간다. 앞사람이 틀린 문제가 같은 난이도면 그 문제를 이어 푼다.
-    if (state.challenger) {
-      const level = state.challenger.difficulty;
-      if (state.retry && state.retry.difficulty !== level) state.retry = null;
-      const q = state.retry || pickFor(level, state.challenger.subject);
-      if (q) {
-        state.question = q;
-        state.level = level;
-        beep(880, 0.06);
-        showConfirm();
-        return;
-      }
-      alert(`${personLabel(state.challenger)}이(가) 고른 난이도(${LEVELS.find((l) => l.id === level).name}) 문제를 다 냈습니다.\n다른 난이도를 골라주세요.`);
     }
     renderLevels();
     show('difficulty');
@@ -1137,6 +1058,23 @@
     $('answerPanel').style.display = 'none';
     $('answerOpenWrap').style.display = 'flex';
   };
+  // 아무도 못 풀 것 같으면 진행자가 정답을 공개하고 넘어간다. 실수로 스쳐서 판이
+  // 끝나면 안 되므로 두 번 눌러야 한다(2초 안에).
+  function armReveal(on) {
+    clearTimeout(state.revealTimer);
+    state.revealArmed = on;
+    const b = $('revealBtn');
+    b.textContent = on ? '한 번 더 누르면 공개' : '정답 공개';
+    b.style.background = on ? 'var(--color-text)' : 'var(--color-bg)';
+    b.style.color = on ? 'var(--color-bg)' : 'var(--color-text)';
+    if (on) state.revealTimer = setTimeout(() => armReveal(false), 2000);
+  }
+  $('revealBtn').onclick = () => {
+    if (!state.revealArmed) return armReveal(true);
+    armReveal(false);
+    state.gaveUp = true;
+    submit(true);
+  };
   $('submitBtn').onclick = () => submit(false);
   $('startBtn').onclick = async () => {
     // 처음 열 때 서버가 자고 있었으면(Render 무료 플랜) 목록을 못 받은 채로 남았다.
@@ -1153,12 +1091,6 @@
     show('difficulty');
   };
   $('confirmBack').onclick = backToLevels;
-  // 이름을 불렀는데 없으면 넘기고 다음 사람으로
-  $('skipChallenger').onclick = async () => {
-    if (!state.challenger) return;
-    await advanceChallenger({ finishedId: state.challenger.id, as: 'skipped' });
-    await beginRound();
-  };
   $('nextBtn').onclick = next;
   $('idleBtn').onclick = toIdle;
   $('muteBtn').onclick = () => {
@@ -1302,11 +1234,6 @@
       loadProblems();
     }
   }
-
-  // 대기 화면에 있는 동안 태블릿 등록이 들어오면 현황(다음 도전자·대기 인원)을 따라간다
-  setInterval(() => {
-    if (on('idle') && !state.loading && !state.preview) loadProblems();
-  }, 10000);
 
   makeKeypad();
   const previewId = new URLSearchParams(location.search).get('preview');

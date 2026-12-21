@@ -402,8 +402,6 @@ app.get('/api/show/problems', async (req, res, next) => {
     res.json({
       problems: pool.filter((p) => p.answer).map(toShowProblem),
       next: nextProblem ? toShowProblem(nextProblem) : null,
-      // 사전 등록 대기열: 지금 도전자와 그다음 사람(진행 화면이 이름을 부르고, 도전자가 고른 난이도로 시작한다)
-      ...(await challengerInfo()),
       // 난이도마다 전체/이미 낸 수(진행 화면이 "소진"을 말할 수 있게)
       totals: DIFFICULTIES.map((d) => ({
         difficulty: d,
@@ -442,7 +440,8 @@ app.post('/api/show/problems/:id/finish', finishLimiter, parseId, async (req, re
   }
 });
 
-// ---- 사전 등록(공용 태블릿)과 도전자 대기열 ----
+// ---- 사전 등록(공용 태블릿) ----
+// 확인용 명단이다. 진행 화면과는 연결하지 않는다(누가 등록했는지 관리 화면에서 보고 부른다).
 
 const REGISTER_OPEN_KEY = 'register_open';
 const isRegisterOpen = async () => (await getMeta(REGISTER_OPEN_KEY)) !== 'false'; // 기본은 받는다
@@ -458,25 +457,6 @@ async function registerSubjects() {
       if (base && !subjects.includes(base)) subjects.push(base);
     });
   return subjects;
-}
-
-const publicChallenger = (e) =>
-  e && { id: e.id, name: e.name, studentNo: e.studentNo, subject: e.subject, difficulty: e.difficulty };
-
-// 예약제: 켜져 있으면(기본) 진행 화면은 사전 등록한 사람만 차례대로 부른다. 대기열이 비면
-// 진행자가 난이도를 골라 아무나 내보내지 않는다. 태블릿이 말썽이면 관리 화면에서 끈다.
-const RESERVATION_KEY = 'reservation_only';
-const isReservationOnly = async () => (await getMeta(RESERVATION_KEY)) !== 'false';
-
-async function challengerInfo() {
-  const current = await queue.getCurrent();
-  const waiting = await queue.listWaiting();
-  return {
-    reservationOnly: await isReservationOnly(),
-    challenger: publicChallenger(current),
-    upNext: waiting[0] ? { name: waiting[0].name, studentNo: waiting[0].studentNo } : null,
-    waitingCount: waiting.length,
-  };
 }
 
 // 공용 태블릿에서 학교 전체가 같은 공인 IP로 들어오므로 넉넉하게 잡는다(막는 건 마구잡이 호출뿐)
@@ -539,44 +519,15 @@ app.post('/api/register', registerLimiter, async (req, res, next) => {
   }
 });
 
-// 진행 화면: 도전자가 없으면 다음 대기자를 부르고(finishedId 없음), 도전이 끝나면 다음 사람으로
-// 넘긴다(finishedId, as=done/skipped). 진행 화면이 로그인 없이 돌아서 이것도 로그인 없이 받는다.
-app.post('/api/show/challenger/advance', finishLimiter, async (req, res, next) => {
-  try {
-    const { finishedId, as } = req.body || {};
-    if (finishedId != null && (!Number.isInteger(finishedId) || finishedId <= 0)) {
-      return res.status(400).json({ error: 'finishedId가 올바르지 않습니다.' });
-    }
-    await queue.advance({ finishedId: finishedId ?? null, as: as === 'skipped' ? 'skipped' : 'done' });
-    res.json(await challengerInfo());
-  } catch (err) {
-    next(err);
-  }
-});
-
 // 관리 화면: 대기열 전체
 app.get('/api/queue', requireAuth, async (req, res, next) => {
   try {
     res.json({
       open: await isRegisterOpen(),
-      reservationOnly: await isReservationOnly(),
       current: await queue.getCurrent(),
       waiting: await queue.listWaiting(),
       finished: await queue.listFinished(),
     });
-  } catch (err) {
-    next(err);
-  }
-});
-
-app.post('/api/queue/mode', requireAuth, async (req, res, next) => {
-  try {
-    const { reservationOnly } = req.body || {};
-    if (typeof reservationOnly !== 'boolean') {
-      return res.status(400).json({ error: 'reservationOnly는 true/false여야 합니다.' });
-    }
-    await setMeta(RESERVATION_KEY, reservationOnly ? 'true' : 'false');
-    res.json({ reservationOnly });
   } catch (err) {
     next(err);
   }

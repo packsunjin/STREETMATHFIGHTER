@@ -229,36 +229,20 @@ function queueButton(label, onClick, extra = '') {
 function renderQueue() {
   const q = queueData;
   $('queueOpenBtn').textContent = q.open ? '등록 마감하기' : '등록 다시 받기';
-  // 예약제: 켜져 있으면 진행 화면은 등록한 사람만 부른다(대기열이 비면 시작하지 않음)
-  $('queueModeBtn').textContent = q.reservationOnly ? '예약제 켜짐 · 끄기' : '예약제 꺼짐 · 켜기';
-  $('queueModeBtn').classList.toggle('btn-toggle', true);
-  $('queueModeBtn').classList.toggle('on', Boolean(q.reservationOnly));
-  $('queueSummary').textContent = `${q.open ? '등록 받는 중' : '등록 마감'} · 대기 ${q.waiting.length}명`;
-
-  const cur = $('queueCurrent');
-  cur.innerHTML = '';
-  cur.classList.toggle('on', Boolean(q.current));
-  if (q.current) {
-    cur.appendChild(el('span', 'eyebrow', '지금 도전자'));
-    cur.appendChild(el('span', 'who', `${q.current.studentNo} ${q.current.name}`));
-    cur.appendChild(el('span', 'meta', levelText(q.current)));
-    cur.appendChild(queueButton('끝남', () => queueAct(q.current.id, 'done')));
-    cur.appendChild(queueButton('없음 · 넘기기', () => queueAct(q.current.id, 'skip')));
-  } else {
-    cur.appendChild(
-      el('span', 'muted', q.waiting.length ? '진행 화면에서 시작을 누르면 맨 앞 사람이 도전자가 됩니다.' : '기다리는 사람이 없습니다.')
-    );
-  }
+  // 확인용 명단: 등록한 순서대로. (예전에 진행 화면과 연결했을 때 '도전 중'이던 사람도 맨 앞에 같이)
+  const waiting = (q.current ? [q.current] : []).concat(q.waiting);
+  $('queueSummary').textContent = `${q.open ? '등록 받는 중' : '등록 마감'} · 대기 ${waiting.length}명`;
 
   const list = $('queueList');
   list.innerHTML = '';
-  q.waiting.forEach((e, i) => {
+  if (!waiting.length) list.appendChild(el('li', 'queue-row muted', '기다리는 사람이 없습니다.'));
+  waiting.forEach((e, i) => {
     const row = el('li', 'queue-row');
     row.appendChild(el('span', 'order', `${i + 1}`));
     row.appendChild(el('span', 'who', `${e.studentNo} ${e.name}`));
     row.appendChild(el('span', 'meta muted', `${levelText(e)} · ${timeText(e.createdAt)} 등록`));
-    row.appendChild(queueButton('지금 부르기', () => queueAct(e.id, 'call')));
-    row.appendChild(queueButton('넘기기', () => queueAct(e.id, 'skip')));
+    row.appendChild(queueButton('완료', () => queueAct(e.id, 'done')));
+    row.appendChild(queueButton('없음', () => queueAct(e.id, 'skip')));
     row.appendChild(
       queueButton('지우기', () => confirm(`${e.name} 등록을 지울까요?`) && queueAct(e.id, 'remove'), 'btn-danger')
     );
@@ -273,7 +257,7 @@ function renderQueue() {
     row.appendChild(el('span', 'order', e.status === 'skipped' ? '없음' : '끝'));
     row.appendChild(el('span', 'who', `${e.studentNo} ${e.name}`));
     row.appendChild(el('span', 'meta muted', levelText(e)));
-    row.appendChild(queueButton('다시 줄 세우기', () => queueAct(e.id, 'requeue')));
+    row.appendChild(queueButton('되돌리기', () => queueAct(e.id, 'requeue')));
     fin.appendChild(row);
   });
 }
@@ -284,12 +268,6 @@ async function loadQueue() {
   queueData = data;
   renderQueue();
 }
-
-$('queueModeBtn').addEventListener('click', async () => {
-  const turnOn = !queueData.reservationOnly;
-  if (!turnOn && !confirm('예약제를 끄면 진행자가 난이도를 골라 등록 안 한 사람도 내보낼 수 있습니다. 끌까요?')) return;
-  if (await api('api/queue/mode', { reservationOnly: turnOn })) loadQueue();
-});
 
 $('queueOpenBtn').addEventListener('click', async () => {
   if (await api('api/queue/open', { open: !queueData.open })) loadQueue();

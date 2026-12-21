@@ -28,7 +28,13 @@ after(async () => {
 });
 
 const register = (body) => request(app).post('/api/register').send(body);
-const show = async () => (await request(app).get('/api/show/problems')).body;
+
+test('진행 화면 문제 목록에는 등록 명단이 실리지 않는다(확인용)', async () => {
+  const body = (await request(app).get('/api/show/problems')).body;
+  assert.equal('challenger' in body, false);
+  assert.equal('upNext' in body, false);
+  assert.equal((await request(app).post('/api/show/challenger/advance').send({})).status, 404);
+});
 
 test('등록 화면 주소와 안내 정보는 로그인 없이 열린다', async () => {
   const page = await request(app).get('/register');
@@ -57,32 +63,9 @@ test('학번·이름·난이도를 검사하고, 같은 학번은 두 번 줄 �
   assert.equal(dup.body.position, 1);
 });
 
-test('진행 화면: 도전자를 부르고, 끝나면 다음 사람으로. 같은 알림이 두 번 와도 한 명만 넘어간다', async () => {
-  let body = await show();
-  assert.equal(body.challenger, null);
-  assert.equal(body.upNext.name, '홍길동');
-
-  let res = await request(app).post('/api/show/challenger/advance').send({});
-  assert.equal(res.body.challenger.name, '홍길동');
-  assert.equal(res.body.challenger.difficulty, '하');
-  assert.equal(res.body.upNext.name, '김철수');
-  const first = res.body.challenger.id;
-
-  res = await request(app).post('/api/show/challenger/advance').send({ finishedId: first });
-  assert.equal(res.body.challenger.name, '김철수');
-  // 같은 알림이 또 와도 김철수를 건너뛰면 안 된다
-  res = await request(app).post('/api/show/challenger/advance').send({ finishedId: first });
-  assert.equal(res.body.challenger.name, '김철수');
-
-  // 불렀는데 없으면 skipped
-  res = await request(app).post('/api/show/challenger/advance').send({ finishedId: res.body.challenger.id, as: 'skipped' });
-  assert.equal(res.body.challenger, null);
-  const q = (await agent.get('/api/queue')).body;
-  assert.deepEqual(q.finished.map((e) => [e.name, e.status]), [['김철수', 'skipped'], ['홍길동', 'done']]);
-});
-
 test('관리 화면: 순서를 건너뛰어 부르기, 넘기기, 다시 줄 세우기, 지우기, 접수 닫기', async () => {
   assert.equal((await request(app).get('/api/queue')).status, 401);
+  await db.pool.query('DELETE FROM registrations');
   const a = (await register({ studentNo: '30101', name: '이영희', difficulty: '중' })).body.id;
   const b = (await register({ studentNo: '30102', name: '박민수', difficulty: '상' })).body.id;
 
@@ -117,17 +100,4 @@ test('관리 화면: 순서를 건너뛰어 부르기, 넘기기, 다시 줄 세
   assert.equal(closed.status, 403);
   assert.equal((await request(app).get('/api/register/info')).body.open, false);
   await agent.post('/api/queue/open').send({ open: true });
-});
-
-test('예약제는 기본으로 켜져 있고, 관리 화면에서 끄고 켤 수 있다', async () => {
-  await db.setMeta('reservation_only', null);
-  assert.equal((await request(app).get('/api/show/problems')).body.reservationOnly, true);
-  assert.equal((await request(app).post('/api/queue/mode').send({ reservationOnly: false })).status, 401);
-  assert.equal((await agent.post('/api/queue/mode').send({ reservationOnly: 'no' })).status, 400);
-  await agent.post('/api/queue/mode').send({ reservationOnly: false });
-  assert.equal((await request(app).get('/api/show/problems')).body.reservationOnly, false);
-  assert.equal((await agent.get('/api/queue')).body.reservationOnly, false);
-  await agent.post('/api/queue/mode').send({ reservationOnly: true });
-  assert.equal((await request(app).get('/api/show/problems')).body.reservationOnly, true);
-  await db.setMeta('reservation_only', null);
 });
