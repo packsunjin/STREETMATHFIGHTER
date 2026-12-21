@@ -648,6 +648,27 @@
   const sideOf = (x) => (x < $('canvas').getBoundingClientRect().width / 2 ? 'L' : 'R');
 
   // 쪽마다 아래 도구 줄과 답 패널을 만든다(한 번만)
+  // 상대가 판에 손을 대고 쓰는 중이면 브라우저가 click을 만들지 않는다(손가락이 둘이라서).
+  // 그래서 대결 버튼은 그 손가락의 pointerdown→pointerup으로 직접 누름을 판정한다.
+  function onTap(el, fn) {
+    let pid = null;
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button === 0) pid = e.pointerId;
+    });
+    el.addEventListener('pointercancel', (e) => {
+      if (e.pointerId === pid) pid = null;
+    });
+    el.addEventListener('pointerup', (e) => {
+      if (e.pointerId !== pid) return;
+      pid = null;
+      const b = el.getBoundingClientRect();
+      if (e.clientX >= b.left && e.clientX <= b.right && e.clientY >= b.top && e.clientY <= b.bottom) fn();
+    });
+    // 키보드(Tab+Enter)로 누른 click만 받는다. 터치·마우스 click은 위에서 이미 처리했다.
+    el.addEventListener('click', (e) => {
+      if (e.detail === 0) fn();
+    });
+  }
   function buildDuelUi() {
     if ($('duelBarL')) return;
     const root = $('duelUi');
@@ -659,10 +680,10 @@
       bar.id = 'duelBar' + side;
       bar.style.cssText = `position:absolute;${left ? 'left' : 'right'}:16px;bottom:16px;z-index:10;display:none;gap:6px;align-items:stretch`;
       bar.innerHTML = `<button data-act="pen" style="${btnCss}">펜</button><button data-act="eraser" style="${btnCss}">지우개</button><button data-act="undo" style="${btnCss}">되돌리기</button><button data-act="done" style="${btnCss};background:var(--color-accent);color:#fff">${SIDE_NAME[side]} 완료 ${left ? 'Q' : 'A'}</button>`;
-      bar.querySelector('[data-act=pen]').onclick = () => setDuelTool(side, 'pen');
-      bar.querySelector('[data-act=eraser]').onclick = () => setDuelTool(side, 'eraser');
-      bar.querySelector('[data-act=undo]').onclick = () => duelUndo(side);
-      bar.querySelector('[data-act=done]').onclick = () => toggleDuelPanel(side, true);
+      onTap(bar.querySelector('[data-act=pen]'), () => setDuelTool(side, 'pen'));
+      onTap(bar.querySelector('[data-act=eraser]'), () => setDuelTool(side, 'eraser'));
+      onTap(bar.querySelector('[data-act=undo]'), () => duelUndo(side));
+      onTap(bar.querySelector('[data-act=done]'), () => toggleDuelPanel(side, true));
       root.appendChild(bar);
 
       const panel = document.createElement('div');
@@ -698,8 +719,8 @@
         };
         panel.querySelector('.dp-choices').appendChild(b);
       });
-      panel.querySelector('.dp-submit').onclick = () => duelSubmit(side);
-      panel.querySelector('.dp-close').onclick = () => toggleDuelPanel(side, false);
+      onTap(panel.querySelector('.dp-submit'), () => duelSubmit(side));
+      onTap(panel.querySelector('.dp-close'), () => toggleDuelPanel(side, false));
       root.appendChild(panel);
     });
   }
@@ -765,6 +786,7 @@
   // 대결 판을 새로 연다(풀이 화면에 들어올 때마다)
   function resetDuel() {
     buildDuelUi();
+    duelPtrs.clear(); // 지난 판이 끝날 때 떼지 않은 손·펜이 남아 새 판 터치를 막지 않게
     SIDES.forEach((side) => (duelSide[side] = { tool: 'pen', answer: '', picked: null, open: false }));
     $('duelDivider').style.display = state.duel ? 'block' : 'none';
     closeDuelPanels();
