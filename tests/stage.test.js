@@ -655,6 +655,38 @@ test('2인 대결: 양쪽이 동시에 펜으로 쓰고, 지우개·되돌리기
   assert.ok((await inkAt(rx)) > 0, '오른쪽 지우기 되돌려짐');
 });
 
+test('2인 대결: 한 사람이 손을 대고 쓰는 중에도 상대 버튼·답 입력이 먹는다(실제 멀티터치)', async (t) => {
+  const ui = await openStage(t);
+  if (!ui) return;
+  await startDuel(ui);
+  const cdp = await ui.page.context().newCDPSession(ui.page);
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  const touch = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  let x = 300;
+  const left = () => ({ x, y: 700, id: 1 }); // 끝까지 떼지 않는 왼쪽 손
+  await touch('touchStart', [left()]);
+  const tap = async (sel) => {
+    const b = await ui.page.locator(sel).boundingBox();
+    const other = { x: b.x + b.width / 2, y: b.y + b.height / 2, id: 2 };
+    await touch('touchStart', [left(), other]);
+    x += 5;
+    await touch('touchMove', [left(), other]);
+    await touch('touchEnd', [other]);
+  };
+  const eraserBg = () => ui.page.$eval('#duelBarR [data-act=eraser]', (e) => e.style.background);
+  const before = await eraserBg();
+  await tap('#duelBarR [data-act=eraser]');
+  assert.notEqual(await eraserBg(), before, '지우개로 바뀜');
+  await tap('#duelBarR [data-act=done]');
+  assert.equal(await ui.page.isVisible('#duelPanelR'), true, '답 패널이 열림');
+  for (const n of [5, 7, 10]) await tap(`#duelPanelR .dp-keys button:nth-child(${n})`); // 4, 6, 2
+  assert.equal(await ui.text('#duelPanelR .dp-display'), '462');
+  await tap('#duelPanelR .dp-submit');
+  await ui.page.clock.runFor(1500);
+  assert.equal(await ui.text('#verdict'), '오른쪽 승리');
+  await touch('touchEnd', []);
+});
+
 test('2인 대결: 먼저 냈는데 틀리면 그 사람은 탈락하고, 상대는 계속 풀어서 이길 수 있다', async (t) => {
   const ui = await openStage(t);
   if (!ui) return;
