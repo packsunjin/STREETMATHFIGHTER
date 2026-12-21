@@ -463,10 +463,16 @@ async function registerSubjects() {
 const publicChallenger = (e) =>
   e && { id: e.id, name: e.name, studentNo: e.studentNo, subject: e.subject, difficulty: e.difficulty };
 
+// 예약제: 켜져 있으면(기본) 진행 화면은 사전 등록한 사람만 차례대로 부른다. 대기열이 비면
+// 진행자가 난이도를 골라 아무나 내보내지 않는다. 태블릿이 말썽이면 관리 화면에서 끈다.
+const RESERVATION_KEY = 'reservation_only';
+const isReservationOnly = async () => (await getMeta(RESERVATION_KEY)) !== 'false';
+
 async function challengerInfo() {
   const current = await queue.getCurrent();
   const waiting = await queue.listWaiting();
   return {
+    reservationOnly: await isReservationOnly(),
     challenger: publicChallenger(current),
     upNext: waiting[0] ? { name: waiting[0].name, studentNo: waiting[0].studentNo } : null,
     waitingCount: waiting.length,
@@ -553,10 +559,24 @@ app.get('/api/queue', requireAuth, async (req, res, next) => {
   try {
     res.json({
       open: await isRegisterOpen(),
+      reservationOnly: await isReservationOnly(),
       current: await queue.getCurrent(),
       waiting: await queue.listWaiting(),
       finished: await queue.listFinished(),
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/queue/mode', requireAuth, async (req, res, next) => {
+  try {
+    const { reservationOnly } = req.body || {};
+    if (typeof reservationOnly !== 'boolean') {
+      return res.status(400).json({ error: 'reservationOnly는 true/false여야 합니다.' });
+    }
+    await setMeta(RESERVATION_KEY, reservationOnly ? 'true' : 'false');
+    res.json({ reservationOnly });
   } catch (err) {
     next(err);
   }

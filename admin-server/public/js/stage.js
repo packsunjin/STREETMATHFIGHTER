@@ -101,6 +101,8 @@
   // 고른 난이도(와 과목)로 바로 시작하고, 한 판이 끝나면(맞히든 틀리든) 다음 사람으로 넘긴다.
   function applyChallenger(d) {
     if (!d || !('challenger' in d)) return;
+    state.reservationOnly = Boolean(d.reservationOnly);
+    state.waitingCount = d.waitingCount || 0;
     state.challenger = d.challenger ? { ...d.challenger, difficulty: norm(d.challenger.difficulty) } : null;
     state.upNext = d.upNext || null;
     renderChallenger();
@@ -250,6 +252,18 @@
       d.textContent = `${l.name} (${l.key}) · ${state.loadError ? '서버 연결 실패' : left ? `${left}개 남음 / ${total}개` : total ? '다 냈음(소진)' : na ? `정답 미등록 ${na}개 — 쓸 수 없음` : '등록된 문제 없음'}`;
       box.appendChild(d);
     });
+    if (state.challenger || state.upNext) $('idleNotice').textContent = '';
+    // 예약제면 대기열도 같이(진행자가 다음에 누구를 부를지 보이게)
+    if (state.reservationOnly || state.challenger || state.waitingCount) {
+      const q = document.createElement('div');
+      q.style.cssText = 'margin-top:6px;padding-top:6px;border-top:2px solid var(--color-divider);font-weight:700';
+      q.textContent = state.challenger
+        ? `지금 도전자 ${personLabel(state.challenger)} · 대기 ${state.waitingCount}명`
+        : state.upNext
+          ? `다음 도전자 ${personLabel(state.upNext)} · 대기 ${state.waitingCount}명`
+          : '사전 등록 대기 0명';
+      box.appendChild(q);
+    }
   }
   function renderLevels() {
     const wrap = $('levels');
@@ -730,6 +744,13 @@
     }
     // 도전자가 없고 기다리는 사람이 있으면 다음 사람을 부른다
     if (!state.challenger && state.upNext) await advanceChallenger({});
+    // 예약제: 등록한 도전자가 없으면 시작하지 않는다(대기 화면에 안내만)
+    if (state.reservationOnly && !state.challenger && !state.preview) {
+      toIdle();
+      $('idleNotice').textContent = '등록한 도전자가 없습니다 — 태블릿에서 먼저 등록해 주세요';
+      return;
+    }
+    $('idleNotice').textContent = '';
     if (state.next && !state.retry && !state.used.has(state.next.id)) {
       state.question = state.next;
       state.level = state.next.difficulty;
@@ -1281,6 +1302,11 @@
       loadProblems();
     }
   }
+
+  // 대기 화면에 있는 동안 태블릿 등록이 들어오면 현황(다음 도전자·대기 인원)을 따라간다
+  setInterval(() => {
+    if (on('idle') && !state.loading && !state.preview) loadProblems();
+  }, 10000);
 
   makeKeypad();
   const previewId = new URLSearchParams(location.search).get('preview');

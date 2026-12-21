@@ -58,7 +58,7 @@ after(async () => {
 });
 
 /** 진행 화면을 연다. 시계는 가짜라서 runFor로 원하는 만큼 흘려보낸다. */
-async function openStage(t, { width = 1920, height = 1080, problems = PROBLEMS, next = null, registrants = [] } = {}) {
+async function openStage(t, { width = 1920, height = 1080, problems = PROBLEMS, next = null, registrants = [], reservationOnly = false } = {}) {
   if (!browser) {
     t.skip('크로미움이 없어 브라우저 테스트를 건너뜀');
     return null;
@@ -73,8 +73,9 @@ async function openStage(t, { width = 1920, height = 1080, problems = PROBLEMS, 
   // 서버처럼: 끝낸 문제는 목록과 예약에서 빠진다. 예약은 테스트 중에 바꿀 수 있다(ctl.next).
   const finished = [];
   // 사전 등록 대기열도 서버처럼: queue(대기), current(지금 도전자), advanced(넘기기 기록)
-  const ctl = { next, queue: registrants.slice(), current: null, advanced: [] };
+  const ctl = { next, queue: registrants.slice(), current: null, advanced: [], reservationOnly };
   const challengerInfo = () => ({
+    reservationOnly: ctl.reservationOnly,
     challenger: ctl.current,
     upNext: ctl.queue[0] ? { name: ctl.queue[0].name, studentNo: ctl.queue[0].studentNo } : null,
     waitingCount: ctl.queue.length,
@@ -538,4 +539,38 @@ test('등록한 사람이 없으면 예전처럼 난이도를 고른다', async 
   await ui.waitScreen('difficulty');
   assert.equal(await ui.page.isHidden('#skipChallenger'), true);
   assert.equal(await ui.text('#challengerName'), '');
+});
+
+test('예약제: 등록한 사람이 없으면 시작해도 난이도 화면으로 가지 않고 안내만 뜬다', async (t) => {
+  const ui = await openStage(t, { reservationOnly: true });
+  if (!ui) return;
+  await ui.key('Enter', 100);
+  for (let i = 0; i < 50 && !(await ui.text('#idleNotice')); i += 1) {
+    await ui.page.clock.runFor(100);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  assert.equal(await ui.active(), 'idle');
+  assert.match(await ui.text('#idleNotice'), /등록한 도전자가 없습니다/);
+  assert.match(await ui.text('#keyHelp'), /사전 등록 대기 0명/);
+});
+
+test('예약제: 마지막 도전자가 끝나면 대기 화면으로 돌아가고, 새로 등록하면 그 사람이 나온다', async (t) => {
+  const ui = await openStage(t, { reservationOnly: true, registrants: [REGISTRANTS[1]] });
+  if (!ui) return;
+  await ui.key('Enter', 100);
+  await ui.waitScreen('confirm');
+  assert.equal(await ui.text('#confirmChallenger'), '도전자 · 20101 김철수');
+  await ui.key('Enter', 3200);
+  await ui.waitScreen('solve');
+  await ui.answer('462');
+  assert.equal(await ui.text('#verdict'), '정답');
+  for (let i = 0; i < 50 && ui.ctl.current; i += 1) await new Promise((r) => setTimeout(r, 20));
+  await ui.key('Enter', 100); // 다음 문제 → 대기열이 비었으니 대기 화면
+  await ui.waitScreen('idle');
+  assert.match(await ui.text('#idleNotice'), /등록한 도전자가 없습니다/);
+  ui.ctl.queue.push(REGISTRANTS[2]); // 태블릿에서 새로 등록
+  await ui.key('Enter', 100);
+  await ui.waitScreen('confirm');
+  assert.equal(await ui.text('#confirmChallenger'), '도전자 · 30101 이영희');
+  assert.equal(await ui.text('#idleNotice'), '');
 });

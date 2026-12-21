@@ -229,6 +229,10 @@ function queueButton(label, onClick, extra = '') {
 function renderQueue() {
   const q = queueData;
   $('queueOpenBtn').textContent = q.open ? '등록 마감하기' : '등록 다시 받기';
+  // 예약제: 켜져 있으면 진행 화면은 등록한 사람만 부른다(대기열이 비면 시작하지 않음)
+  $('queueModeBtn').textContent = q.reservationOnly ? '예약제 켜짐 · 끄기' : '예약제 꺼짐 · 켜기';
+  $('queueModeBtn').classList.toggle('btn-toggle', true);
+  $('queueModeBtn').classList.toggle('on', Boolean(q.reservationOnly));
   $('queueSummary').textContent = `${q.open ? '등록 받는 중' : '등록 마감'} · 대기 ${q.waiting.length}명`;
 
   const cur = $('queueCurrent');
@@ -280,6 +284,12 @@ async function loadQueue() {
   queueData = data;
   renderQueue();
 }
+
+$('queueModeBtn').addEventListener('click', async () => {
+  const turnOn = !queueData.reservationOnly;
+  if (!turnOn && !confirm('예약제를 끄면 진행자가 난이도를 골라 등록 안 한 사람도 내보낼 수 있습니다. 끌까요?')) return;
+  if (await api('api/queue/mode', { reservationOnly: turnOn })) loadQueue();
+});
 
 $('queueOpenBtn').addEventListener('click', async () => {
   if (await api('api/queue/open', { open: !queueData.open })) loadQueue();

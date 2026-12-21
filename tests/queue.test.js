@@ -118,3 +118,16 @@ test('관리 화면: 순서를 건너뛰어 부르기, 넘기기, 다시 줄 세
   assert.equal((await request(app).get('/api/register/info')).body.open, false);
   await agent.post('/api/queue/open').send({ open: true });
 });
+
+test('예약제는 기본으로 켜져 있고, 관리 화면에서 끄고 켤 수 있다', async () => {
+  await db.setMeta('reservation_only', null);
+  assert.equal((await request(app).get('/api/show/problems')).body.reservationOnly, true);
+  assert.equal((await request(app).post('/api/queue/mode').send({ reservationOnly: false })).status, 401);
+  assert.equal((await agent.post('/api/queue/mode').send({ reservationOnly: 'no' })).status, 400);
+  await agent.post('/api/queue/mode').send({ reservationOnly: false });
+  assert.equal((await request(app).get('/api/show/problems')).body.reservationOnly, false);
+  assert.equal((await agent.get('/api/queue')).body.reservationOnly, false);
+  await agent.post('/api/queue/mode').send({ reservationOnly: true });
+  assert.equal((await request(app).get('/api/show/problems')).body.reservationOnly, true);
+  await db.setMeta('reservation_only', null);
+});

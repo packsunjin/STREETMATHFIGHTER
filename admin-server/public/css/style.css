@@ -957,3 +957,9 @@ textarea {
   cursor: pointer;
   font-size: 13px;
 }
+/* 켜진 스위치는 먹색으로 채운다 */
+.btn-toggle.on {
+  border: var(--line-strong);
+  background: var(--text);
+  color: var(--bg);
+}
