@@ -449,3 +449,14 @@ test('난이도 화면에 머무는 동안 예약한 문제도 그 판에 바로
   assert.equal(await ui.text('#levelName'), '난이도 상', '예약된 문제가 나가야 함');
   assert.match(await ui.text('#confirmStats'), /공통수학2/);
 });
+
+test('대기 화면의 시작 버튼은 화면 가로 한가운데에 있다', async (t) => {
+  const ui = await openStage(t);
+  if (!ui) return;
+  const { btn, area } = await ui.page.evaluate(() => {
+    const b = document.getElementById('startBtn').getBoundingClientRect();
+    const a = document.getElementById('idle').getBoundingClientRect();
+    return { btn: b.left + b.width / 2, area: a.left + a.width / 2 };
+  });
+  assert.ok(Math.abs(btn - area) < 2, `시작 버튼 가운데 ${btn}, 화면 가운데 ${area}`);
+});

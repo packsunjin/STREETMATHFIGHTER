@@ -289,13 +289,15 @@ textarea.input { min-height: 90px; resize: vertical; }
     </div>
   </div>
 
-  <section class="screen active" id="idle" style="flex:1;min-height:0;overflow:auto;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,320px)">
-    <div style="padding:40px;border-right:2px solid var(--color-divider);display:flex;flex-direction:column;gap:clamp(12px,2.4vh,20px);align-items:center;justify-content:center;text-align:center">
+  <!-- 시작 버튼이 화면 한가운데에 온다. 문제 현황은 오른쪽 아래 구석에 작게 둔다
+       (예전에는 현황 칸이 오른쪽 320px를 차지해서 시작 버튼이 왼쪽으로 치우쳤다). -->
+  <section class="screen active" id="idle" style="flex:1;min-height:0;overflow:auto;position:relative;display:flex;align-items:center;justify-content:center">
+    <div style="padding:40px;display:flex;flex-direction:column;gap:clamp(12px,2.4vh,20px);align-items:center;justify-content:center;text-align:center">
       <div style="font-size:12px;letter-spacing:0.18em;text-transform:uppercase">Street Math Fighter</div>
       <div style="font-family:var(--font-heading);font-size:clamp(38px,8vh,72px);font-weight:800;line-height:0.92;letter-spacing:-0.03em;text-transform:uppercase">대기</div>
       <button id="startBtn" style="border:2px solid var(--color-text);background:var(--color-accent);color:#fff;padding:clamp(12px,2.4vh,18px) 24px;font-size:clamp(15px,2.6vh,19px);font-weight:700;cursor:pointer">시작 Enter</button>
     </div>
-    <div style="padding:24px;display:flex;flex-direction:column;gap:10px">
+    <div style="position:absolute;right:16px;bottom:16px;width:min(280px,40vw);padding:14px 16px;border:2px solid var(--color-divider);background:var(--color-bg);display:flex;flex-direction:column;gap:8px">
       <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;border-bottom:2px solid var(--color-divider);padding-bottom:6px">문제 현황</div>
       <div id="keyHelp" style="font-size:12px;line-height:1.5;display:flex;flex-direction:column;gap:6px"></div>
     </div>
