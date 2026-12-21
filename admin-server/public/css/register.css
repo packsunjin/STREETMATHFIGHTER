@@ -19,14 +19,14 @@
   flex: 1;
   width: min(760px, 100%);
   margin: 0 auto;
-  padding: clamp(20px, 4vh, 40px) 20px 40px;
+  padding: clamp(12px, 3vh, 40px) 20px 24px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: clamp(10px, 2vh, 18px);
 }
 .reg-title {
   margin: 0;
-  font-size: clamp(40px, 8vw, 72px);
+  font-size: clamp(36px, min(8vw, 8vh), 72px);
   font-weight: 800;
   letter-spacing: -0.03em;
   line-height: 1;
@@ -41,7 +41,7 @@
 .reg-form {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: clamp(10px, 2.2vh, 20px);
 }
 .reg-row {
   display: grid;
@@ -60,7 +60,7 @@
 }
 .reg-field input {
   width: 100%;
-  padding: 16px;
+  padding: clamp(10px, 1.8vh, 16px) 16px;
   font-size: 24px;
   border: var(--line-strong);
   background: var(--paper);
@@ -70,14 +70,15 @@
   outline: none;
 }
 .reg-chips {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
   gap: 8px;
 }
 .reg-chip {
   border: var(--line-strong);
   background: var(--paper);
-  padding: 12px 18px;
+  padding: 12px 8px;
+  text-align: center;
   font-size: 18px;
   font-weight: 700;
   cursor: pointer;
@@ -91,7 +92,7 @@
   border: 0;
   border-right: var(--line-strong);
   background: var(--paper);
-  padding: 18px 10px;
+  padding: clamp(10px, 2vh, 18px) 10px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -127,7 +128,7 @@
   color: #fff;
   font-size: 24px;
   font-weight: 800;
-  padding: 20px;
+  padding: clamp(14px, 2.4vh, 20px);
   cursor: pointer;
 }
 .reg-submit:disabled {

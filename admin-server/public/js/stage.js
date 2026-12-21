@@ -234,16 +234,24 @@
       count: pool(level).filter((p) => baseUnit(p.unit) === name).length,
     }));
     options.push({ name: '', count: pool(level).length }); // 아무거나: 차례대로
+    // 칸 크기를 고르게: 넷까지는 한 줄, 그 이상은 두 줄(남는 칸은 빈 칸으로 채운다)
+    const cols = options.length <= 4 ? options.length : Math.ceil(options.length / 2);
+    wrap.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
     options.forEach((o, i) => {
       const b = document.createElement('button');
       b.className = 'subject-btn';
       b.dataset.subject = o.name;
       b.style.cssText =
-        'border:0;border-right:2px solid var(--color-text);border-bottom:2px solid var(--color-text);background:var(--color-bg);color:var(--color-text);padding:clamp(14px,2.4vh,22px);display:flex;flex-direction:column;justify-content:space-between;gap:8px;text-align:left;cursor:pointer;min-width:0';
+        'border:0;background:var(--color-bg);color:var(--color-text);padding:clamp(14px,2.4vh,22px);display:flex;flex-direction:column;justify-content:space-between;gap:8px;text-align:left;cursor:pointer;min-width:0';
       b.innerHTML = `<div style="display:flex;justify-content:space-between;gap:8px"><span style="font-size:12px;letter-spacing:.1em">${i + 1}</span><span style="font-size:12px">${o.count}문제</span></div><div style="font-family:var(--font-heading);font-size:clamp(22px,4vh,36px);font-weight:800;letter-spacing:-.02em">${esc(o.name || '아무거나')}</div>`;
       b.onclick = () => chooseSubject(o.name);
       wrap.appendChild(b);
     });
+    for (let i = options.length; i % cols; i += 1) {
+      const blank = document.createElement('div');
+      blank.style.background = 'var(--color-bg)';
+      wrap.appendChild(blank);
+    }
   }
   // 고른 과목에서 아직 안 낸 문제를 차례대로(아무거나면 그 난이도 차례대로)
   function chooseSubject(name) {
