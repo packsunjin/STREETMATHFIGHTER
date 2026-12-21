@@ -43,31 +43,42 @@ test('등록 화면 주소와 안내 정보는 로그인 없이 열린다', asyn
   const info = await request(app).get('/api/register/info');
   assert.equal(info.status, 200);
   assert.equal(info.body.open, true);
-  assert.ok(Array.isArray(info.body.subjects));
+  assert.doesNotMatch(page.text, /난이도|과목/, '학번·이름만 받는다');
 });
 
-test('학번·이름·난이도를 검사하고, 같은 학번은 두 번 줄 서지 않는다', async () => {
-  assert.equal((await register({ studentNo: '12', name: '가', difficulty: '하' })).status, 400);
-  assert.equal((await register({ studentNo: '10315', name: '', difficulty: '하' })).status, 400);
-  assert.equal((await register({ studentNo: '10315', name: '홍길동', difficulty: '최상' })).status, 400);
-  assert.equal((await register({ studentNo: '10315', name: '홍길동', difficulty: '하', subject: '없는과목' })).status, 400);
+test('학번·이름만으로 번호표를 받고, 같은 학번은 받은 번호를 다시 본다', async () => {
+  assert.equal((await register({ studentNo: '12', name: '가' })).status, 400);
+  assert.equal((await register({ studentNo: '10315', name: '' })).status, 400);
 
-  const a = await register({ studentNo: '10315', name: '홍길동', difficulty: '하' });
+  const a = await register({ studentNo: '10315', name: '홍길동' });
   assert.equal(a.status, 201);
   assert.equal(a.body.position, 1);
-  const b = await register({ studentNo: '20101', name: '김철수', difficulty: '상' });
+  assert.equal(a.body.ticket, 1);
+  const b = await register({ studentNo: '20101', name: '김철수' });
   assert.equal(b.body.position, 2);
+  assert.equal(b.body.ticket, 2);
 
-  const dup = await register({ studentNo: '10315', name: '홍길동', difficulty: '중' });
+  const dup = await register({ studentNo: '10315', name: '홍길동' });
   assert.equal(dup.status, 409);
   assert.equal(dup.body.position, 1);
+  assert.equal(dup.body.ticket, 1);
+
+  // 앞사람이 끝나도 번호는 그대로, 순서만 당겨진다
+  await agent.post(`/api/queue/${a.body.id}`).send({ action: 'done' });
+  const again = await register({ studentNo: '20101', name: '김철수' });
+  assert.equal(again.body.ticket, 2);
+  assert.equal(again.body.position, 1);
+
+  // 여러 태블릿에서 동시에 눌러도 번호가 겹치지 않는다
+  const many = await Promise.all([1, 2, 3, 4, 5].map((n) => register({ studentNo: `2020${n}`, name: '동시' })));
+  assert.deepEqual(many.map((r) => r.body.ticket).sort((x, y) => x - y), [3, 4, 5, 6, 7]);
 });
 
 test('관리 화면: 순서를 건너뛰어 부르기, 넘기기, 다시 줄 세우기, 지우기, 접수 닫기', async () => {
   assert.equal((await request(app).get('/api/queue')).status, 401);
   await db.pool.query('DELETE FROM registrations');
-  const a = (await register({ studentNo: '30101', name: '이영희', difficulty: '중' })).body.id;
-  const b = (await register({ studentNo: '30102', name: '박민수', difficulty: '상' })).body.id;
+  const a = (await register({ studentNo: '30101', name: '이영희' })).body.id;
+  const b = (await register({ studentNo: '30102', name: '박민수' })).body.id;
 
   await agent.post(`/api/queue/${b}`).send({ action: 'call' });
   let q = (await agent.get('/api/queue')).body;
@@ -96,7 +107,7 @@ test('관리 화면: 순서를 건너뛰어 부르기, 넘기기, 다시 줄 세
   assert.equal((await agent.post(`/api/queue/${a}`).send({ action: '???' })).status, 400);
 
   await agent.post('/api/queue/open').send({ open: false });
-  const closed = await register({ studentNo: '30103', name: '최지우', difficulty: '하' });
+  const closed = await register({ studentNo: '30103', name: '최지우' });
   assert.equal(closed.status, 403);
   assert.equal((await request(app).get('/api/register/info')).body.open, false);
   await agent.post('/api/queue/open').send({ open: true });

@@ -146,13 +146,14 @@ test('미리보기는 그 문제를 바로 풀이 화면에 띄운다', async (t
 test('사전 등록 명단: 태블릿 등록이 순서대로 뜨고, 완료·없음으로 정리한다', async (t) => {
   await db.pool.query('DELETE FROM registrations');
   const queue = require('../shared/queue');
-  const a = await queue.addRegistration({ studentNo: '10315', name: '홍길동', subject: '대수', difficulty: '중' });
-  const b = await queue.addRegistration({ studentNo: '20101', name: '김철수', subject: null, difficulty: '하' });
+  const a = await queue.addRegistration({ studentNo: '10315', name: '홍길동' });
+  const b = await queue.addRegistration({ studentNo: '20101', name: '김철수' });
   const ui = await login(t);
   if (!ui) return;
   await ui.page.waitForSelector('#queueList .queue-row .who');
   const rows = await ui.page.$$eval('#queueList .queue-row .who', (els) => els.map((e) => e.textContent));
   assert.deepEqual(rows, ['10315 홍길동', '20101 김철수']);
+  assert.deepEqual(await ui.page.$$eval('#queueList .queue-row .order', (els) => els.map((e) => e.textContent)), ['1번', '2번']);
   assert.equal(await ui.page.$('#queueModeBtn'), null, '예약제 스위치는 없어야 함(확인용)');
   await ui.page.locator('#queueList .queue-row', { hasText: '홍길동' }).locator('button', { hasText: '완료' }).click();
   await ui.page.waitForFunction(() => !document.getElementById('queueList').textContent.includes('홍길동'));

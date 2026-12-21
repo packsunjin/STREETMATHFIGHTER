@@ -447,19 +447,6 @@ app.post('/api/show/problems/:id/finish', finishLimiter, parseId, async (req, re
 const REGISTER_OPEN_KEY = 'register_open';
 const isRegisterOpen = async () => (await getMeta(REGISTER_OPEN_KEY)) !== 'false'; // 기본은 받는다
 
-// 등록 화면에 보여줄 과목: 지금 낼 수 있는 문제의 단원에서 괄호를 뗀 것("대수(수열)" → "대수")
-async function registerSubjects() {
-  const all = await listProblemsInOrder();
-  const subjects = [];
-  all
-    .filter((p) => p.active !== false && !p.member && !p.consumed_at && p.answer && p.unit)
-    .forEach((p) => {
-      const base = p.unit.replace(/\s*\(.*\)\s*$/, '').trim();
-      if (base && !subjects.includes(base)) subjects.push(base);
-    });
-  return subjects;
-}
-
 // 공용 태블릿에서 학교 전체가 같은 공인 IP로 들어오므로 넉넉하게 잡는다(막는 건 마구잡이 호출뿐)
 const registerLimiter = rateLimit({
   windowMs: 10 * 60 * 1000,
@@ -475,7 +462,6 @@ app.get('/api/register/info', async (req, res, next) => {
   try {
     res.json({
       open: await isRegisterOpen(),
-      subjects: await registerSubjects(),
       waitingCount: (await queue.listWaiting()).length,
     });
   } catch (err) {
@@ -491,30 +477,23 @@ app.post('/api/register', registerLimiter, async (req, res, next) => {
     const body = req.body || {};
     const studentNo = String(body.studentNo ?? '').trim();
     const name = String(body.name ?? '').trim().replace(/\s+/g, ' ');
-    const subject = String(body.subject ?? '').trim();
-    const difficulty = String(body.difficulty ?? '').trim();
     if (!/^\d{3,5}$/.test(studentNo)) {
       return res.status(400).json({ error: '학번을 숫자 3~5자리로 넣어주세요 (예: 10315).' });
     }
     if (!name || name.length > 20 || /\d/.test(name)) {
       return res.status(400).json({ error: '이름을 넣어주세요.' });
     }
-    if (!DIFFICULTIES.includes(difficulty)) {
-      return res.status(400).json({ error: '난이도(상·중·하)를 골라주세요.' });
-    }
-    if (subject && !(await registerSubjects()).includes(subject)) {
-      return res.status(400).json({ error: '과목을 다시 골라주세요.' });
-    }
     // 같은 학번이 아직 기다리는 중이면 또 넣지 않고 그 자리를 알려준다
     const existing = await queue.findActiveByStudentNo(studentNo);
     if (existing) {
       return res.status(409).json({
         error: `${existing.name}(${studentNo})은(는) 이미 등록되어 있습니다.`,
+        ticket: existing.ticket,
         position: await queue.positionOf(existing.id),
       });
     }
-    const entry = await queue.addRegistration({ studentNo, name, subject, difficulty });
-    res.status(201).json({ id: entry.id, position: await queue.positionOf(entry.id) });
+    const entry = await queue.addRegistration({ studentNo, name });
+    res.status(201).json({ id: entry.id, ticket: entry.ticket, position: await queue.positionOf(entry.id) });
   } catch (err) {
     next(err);
   }

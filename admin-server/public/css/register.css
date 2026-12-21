@@ -69,51 +69,11 @@
   border-color: var(--accent);
   outline: none;
 }
-.reg-chips {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
-  gap: 8px;
-}
-.reg-chip {
-  border: var(--line-strong);
-  background: var(--paper);
-  padding: 12px 8px;
-  text-align: center;
-  font-size: 18px;
-  font-weight: 700;
-  cursor: pointer;
-}
-.reg-levels {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  border: var(--line-strong);
-}
-.reg-level {
-  border: 0;
-  border-right: var(--line-strong);
-  background: var(--paper);
-  padding: clamp(10px, 2vh, 18px) 10px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  cursor: pointer;
-}
-.reg-level:last-child {
-  border-right: 0;
-}
-.reg-level strong {
-  font-size: 40px;
+.reg-ticket {
+  font-size: clamp(96px, min(26vw, 30vh), 220px);
+  font-weight: 800;
+  letter-spacing: -0.04em;
   line-height: 1;
-}
-.reg-level span {
-  font-size: 13px;
-}
-/* 고른 것은 먹색으로 채운다 */
-.reg-chip.on,
-.reg-level.on {
-  background: var(--text);
-  color: var(--bg);
 }
 .reg-error {
   margin: 0;
