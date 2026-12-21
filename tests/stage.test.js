@@ -117,7 +117,19 @@ async function openStage(t, { width = 1920, height = 1080, problems = PROBLEMS, 
     /** 난이도를 고른다. 고르는 순간 목록을 다시 받으므로(진짜 시간) 확인 화면이 뜰 때까지 기다린다 */
     pickLevel: async (levelKey) => {
       await ui.key(levelKey);
-      await ui.waitScreen('confirm');
+      // 과목이 둘 이상이면 과목 화면이 뜬다. 따로 정하지 않으면 '아무거나'(차례대로)
+      for (let i = 0; i < 100; i += 1) {
+        const now = await ui.active();
+        if (now === 'confirm') return;
+        if (now === 'subject') {
+          await page.click('#subjects .subject-btn:last-child');
+          await page.clock.runFor(100);
+          return ui.waitScreen('confirm');
+        }
+        await page.clock.runFor(100);
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      assert.fail(`난이도를 골랐는데 확인 화면이 안 뜸(지금: ${await ui.active()})`);
     },
     /** 대기 화면에서 난이도를 골라 풀이 화면까지 간다 */
     startLevel: async (levelKey) => {
@@ -491,4 +503,29 @@ test('π가 들어간 답은 숫자판 π 키(키보드 p)로 친다', async (t)
   assert.equal(await ui.text('#answerDisplay'), '25π');
   await ui.key('Enter', 1500);
   assert.equal(await ui.text('#verdict'), '정답');
+});
+
+test('난이도를 고르면 그 난이도의 과목을 고른다(고른 과목 문제가 나간다)', async (t) => {
+  const ui = await openStage(t);
+  if (!ui) return;
+  await ui.key('Enter', 100);
+  await ui.waitScreen('difficulty');
+  await ui.key('3');
+  await ui.waitScreen('subject');
+  const names = await ui.page.$$eval('#subjects .subject-btn', (els) => els.map((e) => e.dataset.subject));
+  assert.deepEqual(names, ['미적분', '공통수학2', '']);
+  await ui.key('2'); // 공통수학2 (번호 순서로는 미적분이 먼저지만)
+  await ui.waitScreen('confirm');
+  assert.match(await ui.text('#confirmStats'), /공통수학2/);
+  await ui.key('Escape');
+  assert.equal(await ui.active(), 'difficulty');
+});
+
+test('과목이 하나뿐인 난이도는 과목 화면 없이 바로 간다', async (t) => {
+  const ui = await openStage(t);
+  if (!ui) return;
+  await ui.key('Enter', 100);
+  await ui.waitScreen('difficulty');
+  await ui.key('2'); // 중은 기하 하나
+  await ui.waitScreen('confirm');
 });

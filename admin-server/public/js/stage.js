@@ -21,13 +21,14 @@
   const LABELS = {
     idle: '대기',
     difficulty: '난이도 선택',
+    subject: '과목 선택',
     confirm: '제한시간 확인',
     countdown: '카운트다운',
     solve: '문제 풀이',
     grading: '채점',
     result: '결과',
   };
-  const screens = ['idle', 'difficulty', 'confirm', 'countdown', 'solve', 'grading', 'result'];
+  const screens = ['idle', 'difficulty', 'subject', 'confirm', 'countdown', 'solve', 'grading', 'result'];
   const state = {
     problems: [],
     level: 'mid',
@@ -213,6 +214,47 @@
       box.appendChild(d);
     });
   }
+  // ---- 과목 ----
+  // 단원에서 괄호를 뗀 것이 과목이다("대수(수열)" → "대수"). 사전 등록 화면과 같은 규칙.
+  const baseUnit = (u) => String(u || '').replace(/\s*\(.*\)\s*$/, '').trim();
+  function subjectsOf(level) {
+    const list = [];
+    pool(level).forEach((p) => {
+      const b = baseUnit(p.unit);
+      if (b && !list.includes(b)) list.push(b);
+    });
+    return list;
+  }
+  function renderSubjects(level) {
+    $('subjectLevel').textContent = '난이도 ' + LEVELS.find((l) => l.id === level).name;
+    const wrap = $('subjects');
+    wrap.innerHTML = '';
+    const options = subjectsOf(level).map((name) => ({
+      name,
+      count: pool(level).filter((p) => baseUnit(p.unit) === name).length,
+    }));
+    options.push({ name: '', count: pool(level).length }); // 아무거나: 차례대로
+    options.forEach((o, i) => {
+      const b = document.createElement('button');
+      b.className = 'subject-btn';
+      b.dataset.subject = o.name;
+      b.style.cssText =
+        'border:0;border-right:2px solid var(--color-text);border-bottom:2px solid var(--color-text);background:var(--color-bg);color:var(--color-text);padding:clamp(14px,2.4vh,22px);display:flex;flex-direction:column;justify-content:space-between;gap:8px;text-align:left;cursor:pointer;min-width:0';
+      b.innerHTML = `<div style="display:flex;justify-content:space-between;gap:8px"><span style="font-size:12px;letter-spacing:.1em">${i + 1}</span><span style="font-size:12px">${o.count}문제</span></div><div style="font-family:var(--font-heading);font-size:clamp(22px,4vh,36px);font-weight:800;letter-spacing:-.02em">${esc(o.name || '아무거나')}</div>`;
+      b.onclick = () => chooseSubject(o.name);
+      wrap.appendChild(b);
+    });
+  }
+  // 고른 과목에서 아직 안 낸 문제를 차례대로(아무거나면 그 난이도 차례대로)
+  function chooseSubject(name) {
+    beep(880, 0.06);
+    const p = pool(state.level);
+    const q = (name && p.find((x) => baseUnit(x.unit) === name)) || p[0] || null;
+    if (!q) return;
+    state.subject = name;
+    state.question = q;
+    showConfirm();
+  }
   function renderLevels() {
     const wrap = $('levels');
     wrap.innerHTML = '';
@@ -250,8 +292,15 @@
       }
     }
     state.level = level;
+    state.subject = '';
     state.question = state.retry && state.retry.difficulty === level ? state.retry : pick(level);
     state.index = 0;
+    // 남은 문제의 과목이 둘 이상이면 과목을 고른다(앞사람이 틀린 문제를 이어 풀 때는 그 문제 그대로)
+    if (state.question && state.question !== state.retry && subjectsOf(level).length > 1) {
+      renderSubjects(level);
+      show('subject');
+      return;
+    }
     if (!state.question) {
       const na = (state.noAnswer || []).filter((p) => p.difficulty === level);
       const total = state.totals && state.totals[level] && state.totals[level].total;
@@ -1087,6 +1136,7 @@
   $('diffBack').onclick = () => show('idle');
   $('confirmGo').onclick = startCountdown;
   // 확인 화면에서 뒤로: 난이도 고르기로(예약 문제로 왔어도 난이도를 직접 고를 수 있게)
+  $('subjectBack').onclick = () => backToLevels();
   const backToLevels = () => {
     renderLevels();
     show('difficulty');
@@ -1118,7 +1168,7 @@
       // 버튼에 적힌 대로 "뒤로" 한 칸만 간다. 예전에는 어디서든 대기 화면으로 튀었고,
       // 풀이 중에 답 패널을 닫으려고 Esc를 누르면 그 판이 통째로 날아갔다.
       if (on('difficulty')) toIdle();
-      else if (on('confirm')) backToLevels();
+      else if (on('confirm') || on('subject')) backToLevels();
       else if (on('countdown')) {
         clearInterval(state.cd);
         show('confirm');
@@ -1136,6 +1186,11 @@
       else if (on('confirm')) $('confirmGo').click();
       else if (on('result')) $('nextBtn').click();
       else if (on('solve') && open) $('submitBtn').click();
+      return;
+    }
+    if (on('subject') && /^[1-9]$/.test(k)) {
+      const b = document.querySelectorAll('#subjects .subject-btn')[+k - 1];
+      if (b) b.click();
       return;
     }
     if (on('difficulty') && ['1', '2', '3'].includes(k)) {

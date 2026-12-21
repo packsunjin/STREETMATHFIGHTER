@@ -310,6 +310,15 @@ textarea.input { min-height: 90px; resize: vertical; }
     <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><button id="diffBack" style="border:2px solid var(--color-divider);background:transparent;padding:10px 14px;font-size:13px;cursor:pointer">뒤로 Esc</button><div style="font-size:12px;letter-spacing:0.08em">숫자키 1 / 2 / 3 으로도 선택</div></div>
   </section>
 
+  <!-- 과목 선택: 난이도를 고른 뒤 그 난이도에 남은 문제의 단원(과목)에서 고른다. 사전 등록 화면과 같은 고르기. -->
+  <section class="screen" id="subject" style="flex:1;min-height:0;overflow:auto;padding:clamp(20px,4vh,40px);display:flex;flex-direction:column;gap:clamp(12px,2.4vh,20px)">
+    <div style="font-size:12px;letter-spacing:0.18em;text-transform:uppercase">단계 2 / 3 · 과목</div>
+    <div style="display:flex;align-items:baseline;gap:16px;flex-wrap:wrap"><div style="font-family:var(--font-heading);font-size:clamp(26px,5vh,40px);font-weight:800;letter-spacing:-0.02em">과목 선택</div><div id="subjectLevel" style="font-family:var(--font-heading);font-size:clamp(18px,3vh,26px);font-weight:800;color:var(--color-accent-700)"></div></div>
+    <div style="height:2px;background:var(--color-divider)"></div>
+    <div id="subjects" style="flex:1;min-height:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));grid-auto-rows:minmax(90px,1fr);gap:0;border:2px solid var(--color-text)"></div>
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><button id="subjectBack" style="border:2px solid var(--color-divider);background:transparent;padding:10px 14px;font-size:13px;cursor:pointer">뒤로 Esc</button><div style="font-size:12px;letter-spacing:0.08em">숫자키로도 선택</div></div>
+  </section>
+
   <section class="screen" id="confirm" style="flex:1;min-height:0;overflow:auto;padding:clamp(20px,4vh,40px);display:flex;flex-direction:column;gap:clamp(12px,2.4vh,20px);align-items:center;justify-content:center;text-align:center">
     <div style="font-size:12px;letter-spacing:0.18em;text-transform:uppercase">단계 3 / 3 · 제한시간 확인</div>
     <div style="display:flex;align-items:flex-end;justify-content:center;gap:clamp(12px,3vw,28px);flex-wrap:wrap"><div id="limitLabel" style="font-family:var(--font-heading);font-size:clamp(48px,13vh,120px);font-weight:800;line-height:0.85;letter-spacing:-0.04em">3:00</div><div id="levelName" style="font-family:var(--font-heading);font-size:clamp(20px,3.4vh,30px);font-weight:800;color:var(--color-accent-700);padding-bottom:6px">난이도 중</div></div>
