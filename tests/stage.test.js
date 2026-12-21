@@ -336,18 +336,13 @@ test('펜 색을 바꿔 쓸 수 있다(키 2 = 빨강). 쓰는 동안 그린 것
   assert.deepEqual(ui.errors, []);
 });
 
-test('정답 공개는 두 번 눌러야 되고, 공개할 때 출제자도 같이 보인다', async (t) => {
+test('정답 공개 버튼은 없고, 맞혔을 때 정답과 출제자를 보여준다', async (t) => {
   const ui = await openStage(t);
   if (!ui) return;
   await ui.startLevel('1');
-  await ui.page.click('#revealBtn');
-  await ui.page.clock.runFor(2500); // 2초가 지나면 다시 처음 상태
-  await ui.page.click('#revealBtn');
-  await ui.page.clock.runFor(200);
-  assert.equal(await ui.active(), 'solve', '한 번 눌러서는 공개되면 안 됨');
-  await ui.page.click('#revealBtn');
-  await ui.page.clock.runFor(1500);
-  assert.equal(await ui.text('#verdict'), '정답 공개');
+  assert.equal(await ui.page.$('#revealBtn'), null, '정답 공개 버튼이 남아 있으면 안 됨');
+  await ui.answer('462');
+  assert.equal(await ui.text('#verdict'), '정답');
   assert.equal(await ui.text('#resultCorrect'), '462');
   assert.equal(await ui.text('#resultCredit'), '출제자: 김지영');
 });

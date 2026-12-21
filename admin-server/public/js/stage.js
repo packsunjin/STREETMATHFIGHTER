@@ -182,7 +182,7 @@
   function pick(level) {
     return pool(level)[0] || null;
   }
-  // 한 문제를 끝냈다(맞힘·시간 종료·정답 공개). 서버에 알려 소진시킨다. 알림이 닿기 전에
+  // 한 문제를 끝냈다(맞혔다). 서버에 알려 소진시킨다. 알림이 닿기 전에
   // 다음 판이 시작돼도 같은 문제가 또 나오지 않게, 서버가 받을 때까지만 화면이 따로 기억한다(used).
   // 서버가 받은 뒤에는 잊는다. 계속 들고 있으면 관리 화면에서 '되살리기'한 문제가 이 탭에서는
   // 새로고침할 때까지 안 나왔다.
@@ -316,8 +316,6 @@
     setTool('pen');
     $('answerPanel').style.display = 'none';
     $('answerOpenWrap').style.display = 'flex';
-    state.gaveUp = false;
-    armReveal(false);
     makeChoices();
     renderAnswer();
     updateSolveUI();
@@ -605,16 +603,14 @@
     }, 120);
   }
   // 오답이면 정답을 가린다. 같은 문제를 다음 사람이 푸는데 여기서 답을 띄우면
-  // 강당에 앉은 학생들이 그대로 베껴 쓴다. 맞혔거나 시간이 다 됐을 때만 공개한다.
+  // 강당에 앉은 학생들이 그대로 베껴 쓴다. 정답은 맞혔을 때만 보인다.
   function showResult(ok, timeout) {
     const q = state.question;
-    const gaveUp = Boolean(state.gaveUp);
-    // 끝나는 건 맞혔거나 진행자가 정답을 공개했을 때뿐이다. 그 문제는 소진된다.
-    // 틀렸거나 시간이 다 됐으면 정답을 가리고, 같은 문제를 다음 사람이 푼다(소진 안 됨).
-    // 예전에는 시간 종료에도 정답을 공개하고 소진시켰다.
-    // (끝났는지는 결과가 나오는 순간 정한다. '다음' 버튼에서 하면 Esc로 나가거나 두 번
-    // 눌렸을 때 어긋났다.)
-    const done = ok || gaveUp;
+    // 문제가 끝나는(소진되는) 건 맞혔을 때뿐이다. 틀렸거나 시간이 다 됐으면 정답을 가리고,
+    // 같은 문제를 다음 사람이 푼다. (진행자가 정답을 공개하고 넘어가는 버튼은 뺐다.)
+    // 끝났는지는 결과가 나오는 순간 정한다. '다음' 버튼에서 하면 Esc로 나가거나 두 번
+    // 눌렸을 때 어긋났다.
+    const done = ok;
     if (done) {
       finishProblem(q);
       if (state.retry && state.retry.id === q.id) state.retry = null;
@@ -624,16 +620,14 @@
     $('resultCorrect').textContent = done ? (q.type === 'choice' ? MARK[q.correctIndex] : q.answer) : '—';
     $('resultElapsed').textContent = fmt(state.elapsed);
     setUrgent(false);
-    $('verdict').textContent = gaveUp ? '정답 공개' : ok ? '정답' : timeout ? '시간 종료' : '오답';
-    // 정답을 공개할 때는 출제자·해설도 같이 보여준다(가릴 때는 정답과 함께 가린다)
+    $('verdict').textContent = ok ? '정답' : timeout ? '시간 종료' : '오답';
+    // 맞혔을 때는 출제자·해설도 같이 보여준다(가릴 때는 정답과 함께 가린다)
     $('resultCredit').textContent = done ? q.description || '' : '';
     $('verdict').style.background = ok ? 'var(--color-accent)' : 'var(--color-text)';
-    $('prizeLabel').textContent = ok ? '상품 지급' : gaveUp ? '정답 공개' : timeout ? '시간 종료' : '다음 사람';
+    $('prizeLabel').textContent = ok ? '상품 지급' : timeout ? '시간 종료' : '다음 사람';
     $('prizeNote').textContent = ok
       ? '정답 — 상품을 받아가세요'
-      : gaveUp
-        ? '정답을 확인하세요 — 다음 문제로 갑니다'
-        : (timeout ? '시간 종료' : '오답') + ' — 정답은 가려 둡니다. 같은 문제를 다음 사람이 풉니다';
+      : (timeout ? '시간 종료' : '오답') + ' — 정답은 가려 둡니다. 같은 문제를 다음 사람이 풉니다';
     $('nextBtn').textContent = (done ? '다음 문제' : '다음 사람') + ' Enter';
     renderScore();
     if (ok) celebrate();
@@ -1063,23 +1057,6 @@
   $('closeAnswer').onclick = () => {
     $('answerPanel').style.display = 'none';
     $('answerOpenWrap').style.display = 'flex';
-  };
-  // 아무도 못 풀 것 같으면 진행자가 정답을 공개하고 넘어간다. 실수로 스쳐서 판이
-  // 끝나면 안 되므로 두 번 눌러야 한다(2초 안에).
-  function armReveal(on) {
-    clearTimeout(state.revealTimer);
-    state.revealArmed = on;
-    const b = $('revealBtn');
-    b.textContent = on ? '한 번 더 누르면 공개' : '정답 공개';
-    b.style.background = on ? 'var(--color-text)' : 'var(--color-bg)';
-    b.style.color = on ? 'var(--color-bg)' : 'var(--color-text)';
-    if (on) state.revealTimer = setTimeout(() => armReveal(false), 2000);
-  }
-  $('revealBtn').onclick = () => {
-    if (!state.revealArmed) return armReveal(true);
-    armReveal(false);
-    state.gaveUp = true;
-    submit(true);
   };
   $('submitBtn').onclick = () => submit(false);
   $('startBtn').onclick = async () => {
