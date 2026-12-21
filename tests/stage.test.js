@@ -58,7 +58,7 @@ after(async () => {
 });
 
 /** 진행 화면을 연다. 시계는 가짜라서 runFor로 원하는 만큼 흘려보낸다. */
-async function openStage(t, { width = 1920, height = 1080, problems = PROBLEMS, next = null } = {}) {
+async function openStage(t, { width = 1920, height = 1080, problems = PROBLEMS, next = null, registrants = [] } = {}) {
   if (!browser) {
     t.skip('크로미움이 없어 브라우저 테스트를 건너뜀');
     return null;
@@ -72,7 +72,21 @@ async function openStage(t, { width = 1920, height = 1080, problems = PROBLEMS, 
   page.on('pageerror', (e) => errors.push(String(e)));
   // 서버처럼: 끝낸 문제는 목록과 예약에서 빠진다. 예약은 테스트 중에 바꿀 수 있다(ctl.next).
   const finished = [];
-  const ctl = { next };
+  // 사전 등록 대기열도 서버처럼: queue(대기), current(지금 도전자), advanced(넘기기 기록)
+  const ctl = { next, queue: registrants.slice(), current: null, advanced: [] };
+  const challengerInfo = () => ({
+    challenger: ctl.current,
+    upNext: ctl.queue[0] ? { name: ctl.queue[0].name, studentNo: ctl.queue[0].studentNo } : null,
+    waitingCount: ctl.queue.length,
+  });
+  await page.route('**/api/show/challenger/advance', (route) => {
+    const body = JSON.parse(route.request().postData() || '{}');
+    ctl.advanced.push(body);
+    if (body.finishedId != null) {
+      if (ctl.current && ctl.current.id === body.finishedId) ctl.current = ctl.queue.shift() || null;
+    } else if (!ctl.current) ctl.current = ctl.queue.shift() || null;
+    route.fulfill({ contentType: 'application/json', body: JSON.stringify(challengerInfo()) });
+  });
   await page.route('**/api/show/problems/*/finish', (route) => {
     finished.push(Number(route.request().url().match(/problems\/(\d+)\/finish/)[1]));
     route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
@@ -88,6 +102,7 @@ async function openStage(t, { width = 1920, height = 1080, problems = PROBLEMS, 
           return { difficulty: d, total: rows.length, consumed: rows.filter((p) => finished.includes(p.id)).length };
         }),
         noAnswer: [],
+        ...challengerInfo(),
       }),
     })
   );
@@ -459,4 +474,68 @@ test('대기 화면의 시작 버튼은 화면 가로 한가운데에 있다', a
     return { btn: b.left + b.width / 2, area: a.left + a.width / 2 };
   });
   assert.ok(Math.abs(btn - area) < 2, `시작 버튼 가운데 ${btn}, 화면 가운데 ${area}`);
+});
+
+test('위쪽 띠에 정답 개수 칸이 없다', async (t) => {
+  const ui = await openStage(t);
+  if (!ui) return;
+  assert.equal(await ui.page.$('#scoreLabel'), null);
+  await ui.startLevel('1');
+  await ui.answer('462');
+  assert.equal(await ui.page.$('#scoreLabel'), null);
+  assert.deepEqual(ui.errors, []);
+});
+
+const REGISTRANTS = [
+  { id: 1, studentNo: '10315', name: '홍길동', subject: '공통수학2', difficulty: '상' },
+  { id: 2, studentNo: '20101', name: '김철수', subject: null, difficulty: '하' },
+  { id: 3, studentNo: '30101', name: '이영희', subject: null, difficulty: '중' },
+];
+
+test('사전 등록 순서대로: 도전자가 고른 난이도·과목으로 바로 시작하고, 끝나면 다음 사람으로 넘어간다', async (t) => {
+  const ui = await openStage(t, { registrants: REGISTRANTS });
+  if (!ui) return;
+  await ui.key('Enter', 100);
+  await ui.waitScreen('confirm'); // 난이도 고르기 없이
+  assert.equal(await ui.text('#levelName'), '난이도 상');
+  assert.equal(await ui.text('#confirmChallenger'), '도전자 · 10315 홍길동');
+  assert.match(await ui.text('#confirmStats'), /공통수학2/, '고른 과목 문제가 먼저(번호 순서보다)');
+  await ui.key('Enter', 3200);
+  await ui.waitScreen('solve');
+  assert.equal(await ui.text('#challengerName'), '도전자 10315 홍길동');
+  await ui.answer('1'); // 틀려도 차례는 끝난다
+  assert.equal(await ui.text('#verdict'), '오답');
+  for (let i = 0; i < 50 && !(await ui.text('#nextChallenger')); i += 1) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(await ui.text('#nextChallenger'), '다음 도전자 · 20101 김철수');
+  assert.deepEqual(ui.ctl.advanced.at(-1), { finishedId: 1 });
+
+  await ui.key('Enter', 100); // 다음 사람 → 김철수가 고른 하
+  await ui.waitScreen('confirm');
+  assert.equal(await ui.text('#levelName'), '난이도 하');
+  assert.equal(await ui.text('#confirmChallenger'), '도전자 · 20101 김철수');
+});
+
+test('이름을 불렀는데 없으면 넘기고 다음 사람으로', async (t) => {
+  const ui = await openStage(t, { registrants: REGISTRANTS });
+  if (!ui) return;
+  await ui.key('Enter', 100);
+  await ui.waitScreen('confirm');
+  assert.equal(await ui.text('#confirmChallenger'), '도전자 · 10315 홍길동');
+  await ui.page.click('#skipChallenger');
+  for (let i = 0; i < 50 && !(await ui.text('#confirmChallenger')).includes('김철수'); i += 1) {
+    await ui.page.clock.runFor(100);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  assert.equal(await ui.text('#confirmChallenger'), '도전자 · 20101 김철수');
+  assert.deepEqual(ui.ctl.advanced.find((b) => b.as === 'skipped'), { finishedId: 1, as: 'skipped' });
+  assert.equal(await ui.text('#levelName'), '난이도 하');
+});
+
+test('등록한 사람이 없으면 예전처럼 난이도를 고른다', async (t) => {
+  const ui = await openStage(t);
+  if (!ui) return;
+  await ui.key('Enter', 100);
+  await ui.waitScreen('difficulty');
+  assert.equal(await ui.page.isHidden('#skipChallenger'), true);
+  assert.equal(await ui.text('#challengerName'), '');
 });

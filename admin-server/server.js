@@ -31,6 +31,7 @@ const {
   setMeta,
 } = require('../shared/db');
 const { applyProblemSet, LOCAL_IMAGE_PREFIX, MEMBERS } = require('../shared/problem-set');
+const queue = require('../shared/queue');
 
 const PORT = process.env.ADMIN_PORT || 4000;
 const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'admin';
@@ -401,6 +402,8 @@ app.get('/api/show/problems', async (req, res, next) => {
     res.json({
       problems: pool.filter((p) => p.answer).map(toShowProblem),
       next: nextProblem ? toShowProblem(nextProblem) : null,
+      // 사전 등록 대기열: 지금 도전자와 그다음 사람(진행 화면이 이름을 부르고, 도전자가 고른 난이도로 시작한다)
+      ...(await challengerInfo()),
       // 난이도마다 전체/이미 낸 수(진행 화면이 "소진"을 말할 수 있게)
       totals: DIFFICULTIES.map((d) => ({
         difficulty: d,
@@ -421,7 +424,8 @@ app.get('/api/show/problems', async (req, res, next) => {
 // 횟수를 막는다(점심시간 한 번에 문제를 수십 개 낼 일은 없다).
 const finishLimiter = rateLimit({
   windowMs: 10 * 60 * 1000,
-  limit: 40,
+  // 한 판에 끝냄 알림·도전자 넘기기가 몇 번씩 오고, 학교는 공인 IP 하나를 같이 쓴다
+  limit: 150,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: '요청이 너무 많습니다.' },
@@ -432,6 +436,150 @@ app.post('/api/show/problems/:id/finish', finishLimiter, parseId, async (req, re
     const problem = await setProblemConsumed(req.problemId, true);
     if (!problem) return res.status(404).json({ error: '문제를 찾을 수 없습니다.' });
     if (Number(await getMeta(NEXT_KEY)) === problem.id) await setMeta(NEXT_KEY, null);
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---- 사전 등록(공용 태블릿)과 도전자 대기열 ----
+
+const REGISTER_OPEN_KEY = 'register_open';
+const isRegisterOpen = async () => (await getMeta(REGISTER_OPEN_KEY)) !== 'false'; // 기본은 받는다
+
+// 등록 화면에 보여줄 과목: 지금 낼 수 있는 문제의 단원에서 괄호를 뗀 것("대수(수열)" → "대수")
+async function registerSubjects() {
+  const all = await listProblemsInOrder();
+  const subjects = [];
+  all
+    .filter((p) => p.active !== false && !p.member && !p.consumed_at && p.answer && p.unit)
+    .forEach((p) => {
+      const base = p.unit.replace(/\s*\(.*\)\s*$/, '').trim();
+      if (base && !subjects.includes(base)) subjects.push(base);
+    });
+  return subjects;
+}
+
+const publicChallenger = (e) =>
+  e && { id: e.id, name: e.name, studentNo: e.studentNo, subject: e.subject, difficulty: e.difficulty };
+
+async function challengerInfo() {
+  const current = await queue.getCurrent();
+  const waiting = await queue.listWaiting();
+  return {
+    challenger: publicChallenger(current),
+    upNext: waiting[0] ? { name: waiting[0].name, studentNo: waiting[0].studentNo } : null,
+    waitingCount: waiting.length,
+  };
+}
+
+// 공용 태블릿에서 학교 전체가 같은 공인 IP로 들어오므로 넉넉하게 잡는다(막는 건 마구잡이 호출뿐)
+const registerLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  limit: 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: '요청이 너무 많습니다. 잠시 후 다시 시도해주세요.' },
+});
+
+app.get('/register', (req, res) => res.sendFile(path.join(__dirname, 'public', 'register.html')));
+
+app.get('/api/register/info', async (req, res, next) => {
+  try {
+    res.json({
+      open: await isRegisterOpen(),
+      subjects: await registerSubjects(),
+      waitingCount: (await queue.listWaiting()).length,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/register', registerLimiter, async (req, res, next) => {
+  try {
+    if (!(await isRegisterOpen())) {
+      return res.status(403).json({ error: '지금은 등록을 받지 않습니다.' });
+    }
+    const body = req.body || {};
+    const studentNo = String(body.studentNo ?? '').trim();
+    const name = String(body.name ?? '').trim().replace(/\s+/g, ' ');
+    const subject = String(body.subject ?? '').trim();
+    const difficulty = String(body.difficulty ?? '').trim();
+    if (!/^\d{3,5}$/.test(studentNo)) {
+      return res.status(400).json({ error: '학번을 숫자 3~5자리로 넣어주세요 (예: 10315).' });
+    }
+    if (!name || name.length > 20 || /\d/.test(name)) {
+      return res.status(400).json({ error: '이름을 넣어주세요.' });
+    }
+    if (!DIFFICULTIES.includes(difficulty)) {
+      return res.status(400).json({ error: '난이도(상·중·하)를 골라주세요.' });
+    }
+    if (subject && !(await registerSubjects()).includes(subject)) {
+      return res.status(400).json({ error: '과목을 다시 골라주세요.' });
+    }
+    // 같은 학번이 아직 기다리는 중이면 또 넣지 않고 그 자리를 알려준다
+    const existing = await queue.findActiveByStudentNo(studentNo);
+    if (existing) {
+      return res.status(409).json({
+        error: `${existing.name}(${studentNo})은(는) 이미 등록되어 있습니다.`,
+        position: await queue.positionOf(existing.id),
+      });
+    }
+    const entry = await queue.addRegistration({ studentNo, name, subject, difficulty });
+    res.status(201).json({ id: entry.id, position: await queue.positionOf(entry.id) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 진행 화면: 도전자가 없으면 다음 대기자를 부르고(finishedId 없음), 도전이 끝나면 다음 사람으로
+// 넘긴다(finishedId, as=done/skipped). 진행 화면이 로그인 없이 돌아서 이것도 로그인 없이 받는다.
+app.post('/api/show/challenger/advance', finishLimiter, async (req, res, next) => {
+  try {
+    const { finishedId, as } = req.body || {};
+    if (finishedId != null && (!Number.isInteger(finishedId) || finishedId <= 0)) {
+      return res.status(400).json({ error: 'finishedId가 올바르지 않습니다.' });
+    }
+    await queue.advance({ finishedId: finishedId ?? null, as: as === 'skipped' ? 'skipped' : 'done' });
+    res.json(await challengerInfo());
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 관리 화면: 대기열 전체
+app.get('/api/queue', requireAuth, async (req, res, next) => {
+  try {
+    res.json({
+      open: await isRegisterOpen(),
+      current: await queue.getCurrent(),
+      waiting: await queue.listWaiting(),
+      finished: await queue.listFinished(),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/queue/open', requireAuth, async (req, res, next) => {
+  try {
+    const { open } = req.body || {};
+    if (typeof open !== 'boolean') return res.status(400).json({ error: 'open은 true/false여야 합니다.' });
+    await setMeta(REGISTER_OPEN_KEY, open ? 'true' : 'false');
+    res.json({ open });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const QUEUE_ACTIONS = ['call', 'skip', 'done', 'requeue', 'remove'];
+app.post('/api/queue/:id', requireAuth, parseId, async (req, res, next) => {
+  try {
+    const { action } = req.body || {};
+    if (!QUEUE_ACTIONS.includes(action)) return res.status(400).json({ error: '알 수 없는 동작입니다.' });
+    const ok = await queue.act(req.problemId, action);
+    if (!ok) return res.status(404).json({ error: '등록을 찾을 수 없습니다.' });
     res.json({ ok: true });
   } catch (err) {
     next(err);

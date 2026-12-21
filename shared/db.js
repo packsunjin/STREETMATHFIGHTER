@@ -68,6 +68,20 @@ const SCHEMA_SQL = `
   ALTER TABLE problems
     ADD COLUMN IF NOT EXISTS consumed_at TIMESTAMPTZ;
 
+  -- 사전 등록(공용 태블릿). 등록한 순서대로 도전자를 부른다.
+  -- status: waiting(대기) → current(지금 도전 중) → done(끝남) / skipped(불렀는데 없어서 넘김)
+  CREATE TABLE IF NOT EXISTS registrations (
+    id SERIAL PRIMARY KEY,
+    student_no TEXT NOT NULL,
+    name TEXT NOT NULL,
+    subject TEXT,
+    difficulty TEXT NOT NULL CHECK (difficulty IN ('상', '중', '하')),
+    status TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'current', 'done', 'skipped')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE INDEX IF NOT EXISTS idx_registrations_status ON registrations (status, created_at);
+
   CREATE TABLE IF NOT EXISTS app_meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
