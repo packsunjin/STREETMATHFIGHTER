@@ -378,7 +378,9 @@
     state.duelAnswers = { L: '', R: '' };
     state.winner = null;
     state.side = null;
+    state.correct = null;
     $('duelBanner').style.display = 'none';
+    resetDuel();
     renderAnswerButtons();
     armReveal(false);
     makeChoices();
@@ -435,7 +437,8 @@
         state.photoSize = { w: probe.naturalWidth, h: probe.naturalHeight };
         centerPhoto();
         applyZoom();
-        $('questionImg').style.backgroundImage = `url(${JSON.stringify(q.image)})`;
+        const u = `url(${JSON.stringify(q.image)})`;
+        $('questionImg').style.backgroundImage = state.duel ? `${u}, ${u}` : u;
       }
     };
     // 사진을 못 받으면 빈 판만 남아서 무슨 일인지 알 수 없었다. 판 위에 이유를 띄운다
@@ -465,16 +468,16 @@
   // (늘릴수록 흐려진다). 더 크게 봐야 하면 +나 두 손가락으로 키운다.
   const PHOTO_FIT = { w: 0.6, h: 0.65, maxScale: 1.5 };
   // 지금 판에 그려지는 사진의 크기(px)
+  // 2인 대결: 판을 반으로 나눠 같은 사진을 양쪽에 하나씩. 각자 자기 앞 사진을 보고 그 아래에 푼다.
+  const DUEL_FIT = { w: 0.9, h: 0.42, maxScale: 1.5 };
+  const halfWidth = () => $('boardWrap').clientWidth / (state.duel ? 2 : 1);
   function photoBox() {
     const box = $('boardWrap'),
       p = state.photoSize;
     if (!p || !p.w || !p.h || !box.clientWidth || !box.clientHeight) return null;
+    const fitTo = state.duel ? DUEL_FIT : PHOTO_FIT;
     const fit =
-      (Math.min(
-        (box.clientWidth * PHOTO_FIT.w) / p.w,
-        (box.clientHeight * PHOTO_FIT.h) / p.h,
-        PHOTO_FIT.maxScale,
-      ) *
+      (Math.min((halfWidth() * fitTo.w) / p.w, (box.clientHeight * fitTo.h) / p.h, fitTo.maxScale) *
         state.zoom) /
       100;
     return { w: p.w * fit, h: p.h * fit };
@@ -485,6 +488,12 @@
     const b = photoBox(),
       box = $('boardWrap');
     if (!b) return false;
+    if (state.duel) {
+      // 대결: 반쪽 가운데, 위쪽에 붙인다(아래가 풀이 자리)
+      state.panX = (halfWidth() - b.w) / 2;
+      state.panY = Math.min(24, box.clientHeight * 0.03);
+      return true;
+    }
     state.panX = (box.clientWidth - b.w) / 2;
     state.panY = (box.clientHeight - b.h) / 2;
     return true;
@@ -492,7 +501,14 @@
   function applyZoom() {
     const el = $('questionImg'),
       b = photoBox();
-    if (b) {
+    if (b && state.duel) {
+      // 같은 사진 두 장: 왼쪽 반, 오른쪽 반(확대·이동은 두 장이 똑같이)
+      const x = Math.round(state.panX),
+        y = Math.round(state.panY),
+        dx = Math.round(halfWidth());
+      el.style.backgroundSize = `${b.w}px ${b.h}px, ${b.w}px ${b.h}px`;
+      el.style.backgroundPosition = `${x}px ${y}px, ${x + dx}px ${y}px`;
+    } else if (b) {
       el.style.backgroundSize = `${b.w}px ${b.h}px`;
       el.style.backgroundPosition = `${Math.round(state.panX)}px ${Math.round(state.panY)}px`;
     } else {
@@ -623,46 +639,279 @@
     return Number.isFinite(x) && Number.isFinite(y) && Math.abs(x - y) <= 1e-9 * Math.max(1, Math.abs(y));
   }
   // ---- 2인 대결 ----
-  // 같은 문제를 두 사람이 푼다. 먼저 맞힌 사람이 이긴다. 먼저 냈는데 틀리면 그 사람은
-  // 탈락하고, 상대는 남은 시간 동안 계속 푼다(규칙표 그대로). 둘 다 틀리면 판이 끝난다.
+  // 같은 문제를 두 사람이 판의 왼쪽 반·오른쪽 반에서 동시에 푼다. 사진도 한 장씩, 펜·지우개·
+  // 되돌리기·답 입력도 쪽마다 따로라서 서로 기다리지 않는다. 먼저 맞힌 사람이 이긴다. 먼저 냈는데
+  // 틀리면 그 사람은 탈락하고, 상대는 남은 시간 동안 계속 푼다(규칙표 그대로).
   const SIDE_NAME = { L: '왼쪽', R: '오른쪽' };
-  // 대결 중 답을 냈을 때. 판이 끝나지 않으면(한 명만 탈락) true를 돌려 화면을 그대로 둔다.
-  function duelSubmit() {
-    const q = state.question;
-    const side = state.side;
-    if (!side || state.out[side]) return true;
-    const empty = q.type === 'choice' ? state.picked == null : !state.answer.trim();
-    if (empty) {
-      beep(220, 0.08, 'sawtooth');
-      return true;
+  const SIDES = ['L', 'R'];
+  const duelSide = { L: null, R: null }; // 쪽마다 { tool, answer, picked, open }
+  const sideOf = (x) => (x < $('canvas').getBoundingClientRect().width / 2 ? 'L' : 'R');
+
+  // 쪽마다 아래 도구 줄과 답 패널을 만든다(한 번만)
+  function buildDuelUi() {
+    if ($('duelBarL')) return;
+    const root = $('duelUi');
+    const btnCss =
+      'border:2px solid var(--color-text);background:var(--color-bg);color:var(--color-text);padding:12px 14px;font-size:15px;font-weight:700;cursor:pointer';
+    SIDES.forEach((side) => {
+      const left = side === 'L';
+      const bar = document.createElement('div');
+      bar.id = 'duelBar' + side;
+      bar.style.cssText = `position:absolute;${left ? 'left' : 'right'}:16px;bottom:16px;z-index:10;display:none;gap:6px;align-items:stretch`;
+      bar.innerHTML = `<button data-act="pen" style="${btnCss}">펜</button><button data-act="eraser" style="${btnCss}">지우개</button><button data-act="undo" style="${btnCss}">되돌리기</button><button data-act="done" style="${btnCss};background:var(--color-accent);color:#fff">${SIDE_NAME[side]} 완료 ${left ? 'Q' : 'A'}</button>`;
+      bar.querySelector('[data-act=pen]').onclick = () => setDuelTool(side, 'pen');
+      bar.querySelector('[data-act=eraser]').onclick = () => setDuelTool(side, 'eraser');
+      bar.querySelector('[data-act=undo]').onclick = () => duelUndo(side);
+      bar.querySelector('[data-act=done]').onclick = () => toggleDuelPanel(side, true);
+      root.appendChild(bar);
+
+      const panel = document.createElement('div');
+      panel.id = 'duelPanel' + side;
+      // 반쪽의 아래 절반에 붙인다. 문제 사진은 위쪽에 있어서 패널을 열어도 문제가 보인다.
+      panel.style.cssText = `position:absolute;${left ? 'left:0;border-right' : 'right:0;border-left'}:2px solid var(--color-text);border-top:2px solid var(--color-text);bottom:0;height:min(48%,560px);width:min(400px,calc(50% - 12px));background:var(--color-bg);display:none;flex-direction:column;z-index:20`;
+      panel.innerHTML = `<div style="display:flex;align-items:center;border-bottom:2px solid var(--color-divider)"><div class="dp-mode" style="flex:1;padding:8px 12px;font-size:13px;font-weight:700"></div><button class="dp-close" style="border:0;border-left:2px solid var(--color-divider);background:transparent;padding:8px 14px;font-size:13px;cursor:pointer">닫기</button></div>
+        <div class="dp-display" style="margin:8px 10px;border:2px solid var(--color-text);height:clamp(40px,6vh,60px);line-height:1;display:flex;align-items:center;justify-content:flex-end;padding:0 12px;font-family:var(--font-heading);font-size:clamp(22px,4vh,34px);font-weight:800;overflow:hidden;white-space:nowrap"></div>
+        <div class="dp-keys" style="flex:1 1 0;min-height:0;margin:0 10px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:minmax(0,1fr);gap:6px"></div>
+        <div class="dp-choices" style="flex:1 1 0;min-height:0;margin:0 10px;display:none;grid-template-columns:repeat(5,minmax(0,1fr));grid-auto-rows:minmax(0,1fr);gap:8px"></div>
+        <div style="padding:8px 10px 10px"><button class="dp-submit" style="width:100%;border:2px solid var(--color-text);background:var(--color-accent);color:#fff;padding:12px;font-size:16px;font-weight:700;cursor:pointer">제출</button></div>`;
+      const keys = ['7', '8', '9', '⌫', '4', '5', '6', 'C', '1', '2', '3', '/', '0', '.', '-', 'π'];
+      keys.forEach((k) => {
+        const b = document.createElement('button');
+        b.textContent = k;
+        b.style.cssText = 'border:2px solid var(--color-divider);background:transparent;padding:0;font-size:clamp(14px,2.2vh,19px);font-weight:700;cursor:pointer;min-height:0';
+        b.onpointerdown = (e) => {
+          e.preventDefault();
+          flash(b);
+          duelKey(side, k);
+        };
+        panel.querySelector('.dp-keys').appendChild(b);
+      });
+      MARK.forEach((m, i) => {
+        const b = document.createElement('button');
+        b.className = 'dp-choice';
+        b.textContent = m;
+        b.style.cssText = 'border:2px solid var(--color-divider);background:transparent;padding:0;font-size:clamp(18px,3vh,28px);font-weight:700;cursor:pointer';
+        b.onpointerdown = (e) => {
+          e.preventDefault();
+          duelSide[side].picked = i;
+          renderDuelPanel(side);
+        };
+        panel.querySelector('.dp-choices').appendChild(b);
+      });
+      panel.querySelector('.dp-submit').onclick = () => duelSubmit(side);
+      panel.querySelector('.dp-close').onclick = () => toggleDuelPanel(side, false);
+      root.appendChild(panel);
+    });
+  }
+  function duelKey(side, k) {
+    const d = duelSide[side];
+    if (k === 'C') d.answer = '';
+    else if (k === '⌫') d.answer = d.answer.slice(0, -1);
+    else if (d.answer.length < 24) {
+      beep(1200, 0.03);
+      d.answer += k;
     }
-    state.answer = state.answer.trim();
-    state.duelAnswers[side] = typedLabel();
-    const ok = q.type === 'choice' ? state.picked === q.correctIndex : sameAnswer(state.answer, q.answer);
+    renderDuelPanel(side);
+  }
+  function renderDuelPanel(side) {
+    const d = duelSide[side],
+      panel = $('duelPanel' + side);
+    const choice = state.question && state.question.type === 'choice';
+    panel.style.display = d.open ? 'flex' : 'none';
+    panel.querySelector('.dp-mode').textContent = `${SIDE_NAME[side]} · ${choice ? '객관식' : '주관식'}`;
+    panel.querySelector('.dp-display').textContent = choice ? (d.picked != null ? MARK[d.picked] : '') : d.answer;
+    panel.querySelector('.dp-keys').style.display = choice ? 'none' : 'grid';
+    panel.querySelector('.dp-choices').style.display = choice ? 'grid' : 'none';
+    panel.querySelectorAll('.dp-choice').forEach((b, i) => (b.style.background = i === d.picked ? 'var(--color-accent)' : 'transparent'));
+  }
+  function setDuelTool(side, tool) {
+    duelSide[side].tool = tool;
+    renderDuelBars();
+  }
+  function renderDuelBars() {
+    SIDES.forEach((side) => {
+      const bar = $('duelBar' + side);
+      if (!bar) return;
+      const d = duelSide[side];
+      const show = state.duel && on('solve') && d && !state.out[side] && !d.open;
+      bar.style.display = show ? 'flex' : 'none';
+      if (!d) return;
+      ['pen', 'eraser'].forEach((t) => {
+        const b = bar.querySelector(`[data-act=${t}]`);
+        b.style.background = d.tool === t ? 'var(--color-text)' : 'var(--color-bg)';
+        b.style.color = d.tool === t ? 'var(--color-bg)' : 'var(--color-text)';
+      });
+    });
+  }
+  function toggleDuelPanel(side, open) {
+    if (state.out[side]) return;
+    const d = duelSide[side];
+    d.open = open;
+    if (open) {
+      d.answer = '';
+      d.picked = null;
+      state.side = side; // 키보드로 치는 쪽
+    }
+    renderDuelPanel(side);
+    renderDuelBars();
+  }
+  function closeDuelPanels() {
+    SIDES.forEach((side) => {
+      if (duelSide[side]) duelSide[side].open = false;
+      if ($('duelPanel' + side)) renderDuelPanel(side);
+    });
+    renderDuelBars();
+  }
+  // 대결 판을 새로 연다(풀이 화면에 들어올 때마다)
+  function resetDuel() {
+    buildDuelUi();
+    SIDES.forEach((side) => (duelSide[side] = { tool: 'pen', answer: '', picked: null, open: false }));
+    $('duelDivider').style.display = state.duel ? 'block' : 'none';
+    closeDuelPanels();
+  }
+  // 한 쪽이 답을 냈다
+  function duelSubmit(side) {
+    const q = state.question,
+      d = duelSide[side];
+    if (!q || state.out[side] || state.correct != null) return;
+    const empty = q.type === 'choice' ? d.picked == null : !d.answer.trim();
+    if (empty) return beep(220, 0.08, 'sawtooth');
+    const label = q.type === 'choice' ? MARK[d.picked] : d.answer.trim();
+    state.duelAnswers[side] = label;
+    const ok = q.type === 'choice' ? d.picked === q.correctIndex : sameAnswer(d.answer, q.answer);
     if (ok) {
       state.winner = side;
-      return false; // 맞혔다: 판이 끝난다(채점 화면으로)
+      return runGrading(true, false, `${SIDE_NAME[side]} ${label}`);
     }
     state.out[side] = true;
+    d.open = false;
+    renderDuelPanel(side);
     const other = side === 'L' ? 'R' : 'L';
-    if (state.out[other]) return false; // 둘 다 틀렸다: 판이 끝난다
+    if (state.out[other]) return runGrading(false, false, `${SIDE_NAME[side]} ${label}`); // 둘 다 틀렸다
     // 한 명만 틀렸다: 그 사람은 탈락, 상대는 계속
-    $('answerPanel').style.display = 'none';
     melody([233, 175], 220, 'sawtooth');
     const banner = $('duelBanner');
     banner.textContent = `${SIDE_NAME[side]} 오답 — 탈락 · ${SIDE_NAME[other]}은 계속 풀어요`;
     banner.style.display = 'block';
     clearTimeout(state.bannerTimer);
     state.bannerTimer = setTimeout(() => (banner.style.display = 'none'), 4000);
-    renderAnswerButtons();
-    return true;
+    renderDuelBars();
+  }
+
+  // 대결 필기: 손가락·펜마다 따로 획을 긋는다(두 사람이 동시에 써도 된다). 두 손가락 확대는 끈다.
+  // 손바닥 걸러내기는 쪽마다: 그쪽에 펜이 닿아 있거나 방금 뗐으면 그쪽 손가락 터치만 무시한다.
+  const duelPtrs = new Map(); // pointerId → { side, tool, sid, last, erased, pen }
+  const lastPenSide = { L: 0, R: 0 };
+  function duelDown(e) {
+    const p = pos(e),
+      side = sideOf(p.x),
+      d = duelSide[side];
+    if (!d) return;
+    const isPen = e.pointerType === 'pen';
+    const penOnSide = [...duelPtrs.values()].some((r) => r.pen && r.side === side);
+    if (e.pointerType === 'touch' && (penOnSide || Date.now() - lastPenSide[side] < PALM_MS)) return;
+    if (isPen) {
+      lastPenSide[side] = Date.now();
+      // 그쪽에서 손바닥이 먼저 그은 것은 지운다
+      for (const [id, r] of duelPtrs) {
+        if (r.side === side && !r.pen) {
+          if (r.tool === 'pen') state.strokes = state.strokes.filter((s) => s.sid !== r.sid);
+          duelPtrs.delete(id);
+          drawAll();
+        }
+      }
+    }
+    $('canvas').setPointerCapture(e.pointerId);
+    const rec = { side, tool: d.tool, sid: ++strokeSeq, last: p, erased: [], pen: isPen };
+    duelPtrs.set(e.pointerId, rec);
+    state.redo = [];
+    if (rec.tool === 'eraser') duelEraseAt(rec, p);
+    else beep(1200, 0.03);
+  }
+  function duelMove(e) {
+    const rec = duelPtrs.get(e.pointerId);
+    if (!rec) return;
+    if (rec.pen) lastPenSide[rec.side] = Date.now();
+    const r = $('canvas').getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const samples = (e.getCoalescedEvents && e.getCoalescedEvents()) || [];
+    for (const ev of samples.length ? samples : [e]) {
+      const p = pos(ev);
+      if (rec.tool === 'eraser') {
+        duelEraseAt(rec, p);
+        rec.last = p;
+        continue;
+      }
+      if (Math.hypot(p.x - rec.last.x, p.y - rec.last.y) < 0.8) continue;
+      state.strokes.push({
+        sid: rec.sid,
+        side: rec.side,
+        x1: rec.last.x / r.width,
+        y1: rec.last.y / r.height,
+        x2: p.x / r.width,
+        y2: p.y / r.height,
+        w: penWidth(ev),
+        c: '#201e1d',
+      });
+      rec.last = p;
+      duelDrawTail(rec.sid);
+    }
+  }
+  function duelUp(e) {
+    const rec = duelPtrs.get(e.pointerId);
+    if (!rec) return;
+    duelPtrs.delete(e.pointerId);
+    if (rec.pen) lastPenSide[rec.side] = Date.now();
+    if (rec.tool === 'pen' && state.strokes.some((s) => s.sid === rec.sid)) state.acts.push({ t: 'd', sid: rec.sid, side: rec.side });
+    if (rec.tool === 'eraser' && rec.erased.length) state.acts.push({ t: 'e', segs: rec.erased, side: rec.side });
+    // 두 사람이 동시에 쓰면 조각이 섞여 쌓인다. 획끼리 다시 모아 곡선을 이어 그린다.
+    byStroke(state.strokes);
+    drawAll();
+  }
+  // 그쪽 사람이 쓴 획만 지운다(상대 풀이는 건드리지 않는다)
+  function duelEraseAt(rec, p) {
+    const r = $('canvas').getBoundingClientRect();
+    const hit = new Set();
+    state.strokes.forEach((s) => {
+      if (s.side !== rec.side || hit.has(s.sid)) return;
+      if (segDist(p.x, p.y, s.x1 * r.width, s.y1 * r.height, s.x2 * r.width, s.y2 * r.height) <= ERASER_R + s.w / 2)
+        hit.add(s.sid);
+    });
+    if (!hit.size) return;
+    rec.erased = rec.erased.concat(state.strokes.filter((s) => hit.has(s.sid)));
+    state.strokes = state.strokes.filter((s) => !hit.has(s.sid));
+    drawAll();
+  }
+  // 그 획의 마지막 두 조각만 덧그린다(다른 사람 조각이 사이에 끼어 있어도)
+  function duelDrawTail(sid) {
+    const list = state.strokes;
+    let i = list.length - 1;
+    while (i >= 0 && list[i].sid !== sid) i -= 1;
+    if (i < 0) return;
+    let j = i - 1;
+    while (j >= 0 && list[j].sid !== sid) j -= 1;
+    const segs = j >= 0 ? [list[j], list[i]] : [list[i]];
+    const { ctx, w, h } = strokeCtx();
+    drawPiece(ctx, w, h, segs, segs.length - 1, false);
+  }
+  // 그쪽 사람의 마지막 한 걸음만 되돌린다
+  function duelUndo(side) {
+    for (let k = state.acts.length - 1; k >= 0; k -= 1) {
+      const a = state.acts[k];
+      if (a.side !== side) continue;
+      state.acts.splice(k, 1);
+      if (a.t === 'd') state.strokes = state.strokes.filter((s) => s.sid !== a.sid);
+      else state.strokes = byStroke(state.strokes.concat(a.segs));
+      drawAll();
+      return;
+    }
   }
 
   // 객관식 번호는 문제지에 찍힌 모양(①~⑤)으로 보여준다
   const MARK = ['①', '②', '③', '④', '⑤'];
   const typedLabel = () => state.answer || (state.picked != null ? MARK[state.picked] : '—');
   function submit(timeout = false) {
-    if (state.duel && !timeout && duelSubmit()) return;
+    if (state.duel && !timeout) return; // 대결은 쪽마다 duelSubmit으로 낸다
     // 아무것도 안 넣고 제출을 누르면(손이 스쳤거나 Enter를 먼저 눌렀거나) 오답으로 처리돼
     // 그 학생 기회가 날아갔다. 시간이 다 된 경우가 아니면 빈 답은 받지 않는다.
     if (
@@ -673,16 +922,22 @@
       beep(220, 0.08, 'sawtooth');
       return;
     }
-    clearInterval(state.timer);
-    state.timedOut = timeout;
     state.answer = state.answer.trim();
     const q = state.question;
     const ok =
       !timeout &&
       (q.type === 'choice' ? state.picked === q.correctIndex : sameAnswer(state.answer, q.answer));
+    runGrading(ok, timeout, typedLabel());
+  }
+  // 채점 화면(막대가 차오르고 결과로). 혼자 도전과 2인 대결이 같이 쓴다.
+  function runGrading(ok, timeout, label) {
+    clearInterval(state.timer);
+    state.timedOut = timeout;
     state.correct = ok;
+    const q = state.question;
+    if (state.duel) closeDuelPanels();
     $('gradingMode').textContent = q.type === 'choice' ? '객관식' : '주관식';
-    $('gradingAnswer').textContent = state.duel && state.side ? `${SIDE_NAME[state.side]} ${typedLabel()}` : typedLabel();
+    $('gradingAnswer').textContent = label;
     $('gradingElapsed').textContent = fmt(state.elapsed);
     $('gradeBar').style.width = '0%';
     $('gradeStep').textContent = '답안 확인';
@@ -932,7 +1187,9 @@
   let lastPen = 0;
   const penDown = () => [...pts.values()].some((p) => p.pen);
   const ignoreTouch = (e) => e.pointerType === 'touch' && (penDown() || Date.now() - lastPen < PALM_MS);
+  const duelDrawing = () => state.duel && on('solve');
   $('canvas').addEventListener('pointerdown', (e) => {
+    if (duelDrawing()) return duelDown(e);
     if (ignoreTouch(e)) return;
     if (e.pointerType === 'pen') {
       lastPen = Date.now();
@@ -986,6 +1243,7 @@
     }
   });
   $('canvas').addEventListener('pointermove', (e) => {
+    if (duelDrawing()) return duelMove(e);
     // 걸러낸 손바닥이 움직여도 펜 획에 끼어들면 안 된다
     if (!pts.has(e.pointerId)) return;
     if (e.pointerType === 'pen') lastPen = Date.now();
@@ -1045,6 +1303,7 @@
   }
   ['pointerup', 'pointercancel'].forEach((ev) =>
     $('canvas').addEventListener(ev, (e) => {
+      if (duelPtrs.has(e.pointerId)) return duelUp(e);
       // 걸러낸 손바닥을 뗄 때 쓰던 펜 획이 끊기면 안 된다
       if (!pts.has(e.pointerId)) return;
       if (e.pointerType === 'pen') lastPen = Date.now();
@@ -1170,33 +1429,29 @@
   $('zoomOut').onclick = () => zoomBy(1 / 1.15);
   $('zoomReset').onclick = resetView;
   // 답 패널. 혼자 도전이면 오른쪽에, 2인 대결이면 답을 내는 사람 쪽에 연다.
-  function openPanel(side) {
-    const panel = $('answerPanel');
-    state.side = side || null;
-    const left = side === 'L';
-    panel.style.left = left ? '0' : 'auto';
-    panel.style.right = left ? 'auto' : '0';
-    panel.style.borderLeft = left ? '0' : '2px solid var(--color-divider)';
-    panel.style.borderRight = left ? '2px solid var(--color-divider)' : '0';
+  function openPanel() {
+    state.side = null;
     state.answer = '';
     state.picked = null;
-    panel.style.display = 'flex';
+    $('answerPanel').style.display = 'flex';
     $('answerOpenWrap').style.display = 'none';
-    $('duelLeftWrap').style.display = 'none';
     renderAnswer();
-    if (side) $('panelMode').textContent = `${SIDE_NAME[side]} · ${$('panelMode').textContent}`;
   }
-  // 아래 버튼들: 혼자면 '답 입력하기', 대결이면 '왼쪽 완료'·'오른쪽 완료'(탈락한 쪽은 숨김)
   function renderAnswerButtons() {
     const duel = Boolean(state.duel);
-    $('openAnswer').textContent = duel ? '오른쪽 완료 A' : '답 입력하기 A';
-    $('openAnswer').style.display = duel && state.out.R ? 'none' : '';
-    $('answerOpenWrap').style.display = 'flex';
-    $('duelLeftWrap').style.display = duel && !state.out.L ? 'block' : 'none';
+    // 혼자: 오른쪽 아래 '정답 공개'·'답 입력하기'. 대결: 쪽마다 도구 줄, '정답 공개'만 가운데 아래.
+    $('openAnswer').style.display = duel ? 'none' : '';
+    const wrap = $('answerOpenWrap');
+    wrap.style.display = 'flex';
+    wrap.style.right = duel ? 'auto' : '16px';
+    wrap.style.left = duel ? '50%' : 'auto';
+    wrap.style.transform = duel ? 'translateX(-50%)' : 'none';
     $('modeBadge').textContent = duel ? '2인 대결' : '';
+    // 대결 중엔 위쪽 공용 도구 대신 쪽마다 아래 도구 줄을 쓴다(줄 높이는 그대로 둬서 판 크기가 안 바뀜)
+    $('soloTools').style.visibility = duel ? 'hidden' : 'visible';
+    renderDuelBars();
   }
-  $('openAnswer').onclick = () => openPanel(state.duel ? 'R' : null);
-  $('openLeft').onclick = () => openPanel('L');
+  $('openAnswer').onclick = () => openPanel();
   $('closeAnswer').onclick = () => {
     $('answerPanel').style.display = 'none';
     renderAnswerButtons();
@@ -1265,6 +1520,27 @@
       $('fullBtn').click();
       return;
     }
+    // 2인 대결 풀이 중: Q/A로 왼쪽·오른쪽 답 패널, 숫자는 마지막에 연 패널로, Enter로 그쪽 제출
+    if (state.duel && on('solve') && k !== 'Escape') {
+      if (lower === 'q' || lower === 'a') {
+        const side = lower === 'q' ? 'L' : 'R';
+        toggleDuelPanel(side, !(duelSide[side] && duelSide[side].open));
+        return;
+      }
+      const side = state.side;
+      if (side && duelSide[side] && duelSide[side].open) {
+        e.preventDefault();
+        const choice = state.question && state.question.type === 'choice';
+        if (k === 'Enter') duelSubmit(side);
+        else if (choice && /^[1-5]$/.test(k)) {
+          duelSide[side].picked = +k - 1;
+          renderDuelPanel(side);
+        } else if (!choice && (/^[0-9]$/.test(k) || k === '.' || k === '/' || k === '-')) duelKey(side, k);
+        else if (!choice && lower === 'p') duelKey(side, 'π');
+        else if (!choice && k === 'Backspace') duelKey(side, '⌫');
+        return;
+      }
+    }
     if (k === 'Escape') {
       if (document.fullscreenElement) return;
       // 버튼에 적힌 대로 "뒤로" 한 칸만 간다. 예전에는 어디서든 대기 화면으로 튀었고,
@@ -1275,7 +1551,8 @@
         clearInterval(state.cd);
         show('confirm');
       } else if (on('solve')) {
-        if ($('answerPanel').style.display === 'flex') $('closeAnswer').click();
+        if (state.duel) closeDuelPanels();
+        else if ($('answerPanel').style.display === 'flex') $('closeAnswer').click();
       } else if (on('result')) toIdle();
       return;
     }
@@ -1310,11 +1587,7 @@
       return;
     }
     // 2인 대결: 왼쪽 사람 답(Q)
-    if (lower === 'q' && state.duel && !state.out.L) {
-      if (open) $('closeAnswer').click();
-      else $('openLeft').click();
-      return;
-    }
+
     if (lower === 'e') {
       setTool(state.tool === 'eraser' ? 'pen' : 'eraser');
       return;

@@ -544,22 +544,115 @@ async function duelAnswer(ui, sideKey, value) {
   await ui.key('Enter', 300);
 }
 
-test('2인 대결: 왼쪽·오른쪽 완료 버튼이 있고, 먼저 맞힌 쪽이 이긴다', async (t) => {
+test('2인 대결: 문제가 양쪽에 하나씩, 쪽마다 도구 줄이 있고 먼저 맞힌 쪽이 이긴다', async (t) => {
   const ui = await openStage(t);
   if (!ui) return;
   await startDuel(ui);
   assert.equal(await ui.text('#modeBadge'), '2인 대결');
-  assert.equal(await ui.page.isVisible('#openLeft'), true);
-  assert.match(await ui.text('#openAnswer'), /오른쪽 완료/);
+  assert.equal(await ui.page.isVisible('#duelBarL'), true);
+  assert.equal(await ui.page.isVisible('#duelBarR'), true);
+  assert.equal(await ui.page.isVisible('#openAnswer'), false, '혼자용 답 버튼은 숨김');
+  assert.equal(await ui.page.isVisible('#duelDivider'), true);
+  const bg = await ui.page.$eval('#questionImg', (e) => e.style.backgroundImage);
+  assert.equal((bg.match(/url\(/g) || []).length, 2, '문제 사진이 양쪽에 하나씩');
   await ui.key('q', 100);
-  assert.match(await ui.text('#panelMode'), /^왼쪽/);
-  assert.equal(await ui.page.$eval('#answerPanel', (e) => e.style.left), '0px', '왼쪽 사람 답 패널은 왼쪽에');
+  assert.equal(await ui.page.isVisible('#duelPanelL'), true);
+  assert.match(await ui.text('#duelPanelL .dp-mode'), /^왼쪽/);
   for (const ch of '462') await ui.page.keyboard.press(ch);
+  assert.equal(await ui.text('#duelPanelL .dp-display'), '462');
   await ui.key('Enter', 1500);
   assert.equal(await ui.text('#verdict'), '왼쪽 승리');
   assert.match(await ui.text('#prizeNote'), /왼쪽 난이도별 상품 · 오른쪽 참가상/);
   assert.match(await ui.text('#resultTyped'), /왼쪽 462/);
   assert.deepEqual(ui.finished, [9201], '맞혔으니 소진');
+});
+
+test('2인 대결: 두 답 패널을 동시에 열고 따로 입력한다', async (t) => {
+  const ui = await openStage(t);
+  if (!ui) return;
+  await startDuel(ui);
+  await ui.page.click('#duelBarL [data-act=done]');
+  await ui.page.click('#duelBarR [data-act=done]');
+  assert.equal(await ui.page.isVisible('#duelPanelL'), true);
+  assert.equal(await ui.page.isVisible('#duelPanelR'), true, '왼쪽이 열려 있어도 오른쪽 패널이 열린다');
+  const press = async (side, k) => {
+    const btns = await ui.page.$$(`#duelPanel${side} .dp-keys button`);
+    for (const b of btns) if ((await b.textContent()) === k) return b.dispatchEvent('pointerdown');
+  };
+  await press('L', '1');
+  await press('R', '4');
+  await press('L', '2');
+  await press('R', '6');
+  assert.equal(await ui.text('#duelPanelL .dp-display'), '12');
+  assert.equal(await ui.text('#duelPanelR .dp-display'), '46');
+  await ui.page.click('#duelPanelL .dp-submit');
+  await ui.page.clock.runFor(300);
+  assert.equal(await ui.active(), 'solve');
+  assert.equal(await ui.page.isVisible('#duelPanelL'), false, '틀린 쪽 패널은 닫힘');
+  assert.equal(await ui.page.isVisible('#duelBarL'), false, '틀린 쪽 도구 줄도 숨김');
+  assert.equal(await ui.text('#duelPanelR .dp-display'), '46', '오른쪽 입력은 그대로');
+  await press('R', '2');
+  await ui.page.click('#duelPanelR .dp-submit');
+  await ui.page.clock.runFor(1500);
+  assert.equal(await ui.text('#verdict'), '오른쪽 승리');
+});
+
+test('2인 대결: 양쪽이 동시에 펜으로 쓰고, 지우개·되돌리기는 자기 쪽만 건드린다', async (t) => {
+  const ui = await openStage(t);
+  if (!ui) return;
+  await startDuel(ui);
+  const box = await ui.page.$eval('#canvas', (c) => {
+    const r = c.getBoundingClientRect();
+    return { x: r.left, y: r.top, w: r.width, h: r.height };
+  });
+  const ev = (type, id, x, y) =>
+    ui.page.$eval(
+      '#canvas',
+      (c, a) =>
+        c.dispatchEvent(
+          new PointerEvent(a.type, { pointerId: a.id, pointerType: 'pen', clientX: a.x, clientY: a.y, bubbles: true, pressure: 0.5, isPrimary: a.id === 11 })
+        ),
+      { type, id, x, y }
+    );
+  const lx = box.x + box.w * 0.25,
+    rx = box.x + box.w * 0.75,
+    y = box.y + box.h * 0.7;
+  // 두 펜이 겹쳐서 동시에 쓴다
+  await ev('pointerdown', 11, lx, y);
+  await ev('pointerdown', 12, rx, y);
+  for (let i = 1; i <= 5; i++) {
+    await ev('pointermove', 11, lx + i * 10, y + i * 4);
+    await ev('pointermove', 12, rx + i * 10, y + i * 4);
+  }
+  await ev('pointerup', 11, lx + 50, y + 20);
+  await ev('pointerup', 12, rx + 50, y + 20);
+  const inkAt = (x) =>
+    ui.page.$eval(
+      '#canvas',
+      (c, a) => {
+        const r = c.getBoundingClientRect();
+        const k = c.width / r.width;
+        const d = c.getContext('2d').getImageData(Math.round((a.x - r.left) * k) - 30 * k, Math.round((a.y - r.top) * k) - 10 * k, 90 * k, 40 * k).data;
+        let n = 0;
+        for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++;
+        return n;
+      },
+      { x, y }
+    );
+  assert.ok((await inkAt(lx)) > 0, '왼쪽에 써짐');
+  assert.ok((await inkAt(rx)) > 0, '오른쪽에 써짐');
+  // 오른쪽 사람이 지우개를 들면 오른쪽 선만 지워진다. 왼쪽은 여전히 펜.
+  await ui.page.click('#duelBarR [data-act=eraser]');
+  await ev('pointerdown', 13, rx + 20, y + 8);
+  await ev('pointermove', 13, rx + 30, y + 12);
+  await ev('pointerup', 13, rx + 30, y + 12);
+  assert.equal(await inkAt(rx), 0, '오른쪽 선 지워짐');
+  assert.ok((await inkAt(lx)) > 0, '왼쪽 선은 그대로');
+  // 왼쪽 되돌리기는 왼쪽 것만, 오른쪽 되돌리기는 지운 걸 살린다
+  await ui.page.click('#duelBarL [data-act=undo]');
+  assert.equal(await inkAt(lx), 0, '왼쪽 선 되돌려짐');
+  await ui.page.click('#duelBarR [data-act=undo]');
+  assert.ok((await inkAt(rx)) > 0, '오른쪽 지우기 되돌려짐');
 });
 
 test('2인 대결: 먼저 냈는데 틀리면 그 사람은 탈락하고, 상대는 계속 풀어서 이길 수 있다', async (t) => {
@@ -569,7 +662,7 @@ test('2인 대결: 먼저 냈는데 틀리면 그 사람은 탈락하고, 상대
   await duelAnswer(ui, 'q', '1');
   assert.equal(await ui.active(), 'solve', '한 명만 틀렸으면 판은 계속');
   assert.match(await ui.text('#duelBanner'), /왼쪽 오답 — 탈락/);
-  assert.equal(await ui.page.isVisible('#openLeft'), false, '탈락한 쪽 버튼은 숨김');
+  assert.equal(await ui.page.isVisible('#duelBarL'), false, '탈락한 쪽 도구 줄은 숨김');
   await duelAnswer(ui, 'a', '462');
   await ui.page.clock.runFor(1500);
   assert.equal(await ui.text('#verdict'), '오른쪽 승리');
@@ -600,6 +693,7 @@ test('2인 대결: 시간이 다 되면 두 사람 모두 참가상. 혼자 도�
   await ui.key('Escape'); // 대기 화면
   await ui.startLevel('1'); // 혼자 도전(Enter)
   assert.equal(await ui.text('#modeBadge'), '');
-  assert.equal(await ui.page.isVisible('#openLeft'), false);
+  assert.equal(await ui.page.isVisible('#duelBarL'), false);
+  assert.equal(await ui.page.isVisible('#duelDivider'), false);
   assert.match(await ui.text('#openAnswer'), /답 입력하기/);
 });
