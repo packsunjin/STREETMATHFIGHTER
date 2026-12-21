@@ -937,7 +937,7 @@ textarea {
   border-bottom: var(--line);
 }
 .queue-row .order {
-  width: 2.4em;
+  min-width: 3.2em;
   font-weight: 800;
   font-size: 18px;
 }

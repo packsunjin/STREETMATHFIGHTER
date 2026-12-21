@@ -1,4 +1,4 @@
-// 사전 등록 대기열. 공용 태블릿에서 학번·이름·과목·난이도를 넣으면 waiting으로 쌓이고,
+// 사전 등록 대기열. 공용 태블릿에서 학번·이름을 넣으면 번호표를 받고 waiting으로 쌓이고,
 // 등록한 순서대로 한 명씩 current(지금 도전자)가 된다. 도전이 끝나면 done,
 // 불렀는데 없으면 skipped. 지금 도전자는 언제나 많아야 한 명이다.
 
@@ -12,21 +12,23 @@ function toEntry(r) {
     id: r.id,
     studentNo: r.student_no,
     name: r.name,
-    subject: r.subject || null,
-    difficulty: r.difficulty,
+    ticket: r.ticket,
     status: r.status,
     createdAt: r.created_at,
   };
 }
 
-async function addRegistration({ studentNo, name, subject, difficulty }) {
-  await ready;
-  const { rows } = await pool.query(
-    `INSERT INTO registrations (student_no, name, subject, difficulty)
-     VALUES ($1, $2, $3, $4) RETURNING *`,
-    [studentNo, name, subject || null, difficulty]
-  );
-  return toEntry(rows[0]);
+/** 번호표를 뽑는다. 번호는 1번부터 이어지고, 명단을 모두 지우면 다시 1번부터. */
+async function addRegistration({ studentNo, name }) {
+  return withQueueLock(async (client) => {
+    // 두 태블릿에서 동시에 눌러도 같은 번호가 나오지 않게 잠근 채로 번호와 시각을 정한다
+    const { rows } = await client.query(
+      `INSERT INTO registrations (student_no, name, ticket, created_at)
+       VALUES ($1, $2, (SELECT COALESCE(MAX(ticket), 0) + 1 FROM registrations), clock_timestamp()) RETURNING *`,
+      [studentNo, name]
+    );
+    return toEntry(rows[0]);
+  });
 }
 
 /** 같은 학번이 아직 대기 중이거나 도전 중이면 그 줄 */

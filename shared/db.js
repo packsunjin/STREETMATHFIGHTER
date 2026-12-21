@@ -80,6 +80,15 @@ const SCHEMA_SQL = `
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
   );
+  -- 과목·난이도는 이제 등록할 때 받지 않는다(진행 화면에서 고른다). 예전 줄 때문에 칸은 남겨 둔다.
+  ALTER TABLE registrations ALTER COLUMN difficulty DROP NOT NULL;
+  -- 번호표 번호. 앞사람이 끝나도 바뀌지 않는다. 번호 없이 등록된 예전 줄에는 등록 순서대로 붙인다.
+  ALTER TABLE registrations ADD COLUMN IF NOT EXISTS ticket INTEGER;
+  UPDATE registrations r SET ticket = n.ticket
+    FROM (SELECT id, (SELECT COALESCE(MAX(ticket), 0) FROM registrations)
+                     + ROW_NUMBER() OVER (ORDER BY created_at, id) AS ticket
+            FROM registrations WHERE ticket IS NULL) n
+   WHERE r.id = n.id;
   CREATE INDEX IF NOT EXISTS idx_registrations_status ON registrations (status, created_at);
 
   CREATE TABLE IF NOT EXISTS app_meta (

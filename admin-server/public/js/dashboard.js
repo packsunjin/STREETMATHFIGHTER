@@ -213,7 +213,6 @@ function renderLevels() {
 
 /* ---- 도전자 대기열 ---- */
 let queueData = null;
-const levelText = (e) => `${e.subject || '아무 과목'} · ${e.difficulty}`;
 const timeText = (iso) => new Date(iso).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
 
 async function queueAct(id, action) {
@@ -236,11 +235,11 @@ function renderQueue() {
   const list = $('queueList');
   list.innerHTML = '';
   if (!waiting.length) list.appendChild(el('li', 'queue-row muted', '기다리는 사람이 없습니다.'));
-  waiting.forEach((e, i) => {
+  waiting.forEach((e) => {
     const row = el('li', 'queue-row');
-    row.appendChild(el('span', 'order', `${i + 1}`));
+    row.appendChild(el('span', 'order', `${e.ticket}번`));
     row.appendChild(el('span', 'who', `${e.studentNo} ${e.name}`));
-    row.appendChild(el('span', 'meta muted', `${levelText(e)} · ${timeText(e.createdAt)} 등록`));
+    row.appendChild(el('span', 'meta muted', `${timeText(e.createdAt)} 등록`));
     row.appendChild(queueButton('완료', () => queueAct(e.id, 'done')));
     row.appendChild(queueButton('없음', () => queueAct(e.id, 'skip')));
     row.appendChild(
@@ -254,9 +253,9 @@ function renderQueue() {
   $('queueFinishedSummary').textContent = `끝난 사람 ${q.finished.length}명`;
   q.finished.forEach((e) => {
     const row = el('li', 'queue-row finished');
-    row.appendChild(el('span', 'order', e.status === 'skipped' ? '없음' : '끝'));
+    row.appendChild(el('span', 'order', `${e.ticket}번`));
     row.appendChild(el('span', 'who', `${e.studentNo} ${e.name}`));
-    row.appendChild(el('span', 'meta muted', levelText(e)));
+    row.appendChild(el('span', 'meta muted', e.status === 'skipped' ? '없음' : '완료'));
     row.appendChild(queueButton('되돌리기', () => queueAct(e.id, 'requeue')));
     fin.appendChild(row);
   });
