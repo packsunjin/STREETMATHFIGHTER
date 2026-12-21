@@ -475,3 +475,20 @@ test('위쪽 띠에 정답 개수 칸이 없다', async (t) => {
   assert.equal(await ui.page.$('#scoreLabel'), null);
   assert.deepEqual(ui.errors, []);
 });
+
+test('π가 들어간 답은 숫자판 π 키(키보드 p)로 친다', async (t) => {
+  const problems = [
+    { id: 9401, title: '원의 넓이', difficulty: '하', unit: '도형', imageUrl: '/problem-set/a11.jpg', questionType: 'subjective', answer: '25π', description: null },
+  ];
+  const ui = await openStage(t, { problems });
+  if (!ui) return;
+  await ui.startLevel('1');
+  await ui.key('a', 100);
+  assert.ok(await ui.page.$('#keypad button:text-is("π")'), '숫자판에 π 키');
+  await ui.page.keyboard.press('2');
+  await ui.page.keyboard.press('5');
+  await ui.page.keyboard.press('p');
+  assert.equal(await ui.text('#answerDisplay'), '25π');
+  await ui.key('Enter', 1500);
+  assert.equal(await ui.text('#verdict'), '정답');
+});

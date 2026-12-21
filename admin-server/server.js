@@ -198,7 +198,8 @@ app.use('/stats', express.static(path.join(__dirname, 'admin-dashboard-app', 'di
 // 진행 화면 숫자판에 있는 것(숫자 . / -)으로 칠 수 있는 답: 정수, 소수, 분수, 음수.
 // "9분의 4"나 "③"처럼 숫자판으로 칠 수 없는 정답이 들어가면 학생이 맞게 풀어도
 // 정답을 입력할 방법이 없다. 실제로 문제 수합 슬라이드에 "9분의 4"가 있었다.
-const KEYPAD_ANSWER = /^-?\d*\.?\d+(\/-?\d*\.?\d+)?$/;
+// π가 붙는 답(25π)도 숫자판 π 키로 칠 수 있다.
+const KEYPAD_ANSWER = /^-?(\d*\.?\d+(\/-?\d*\.?\d+)?π?|π)$/;
 
 // 정답 문자열 정규화. 미입력이면 null(채점 기능 없음), 객관식이면 1~5만 허용.
 function normalizeAnswer(questionType, rawAnswer) {

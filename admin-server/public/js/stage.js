@@ -483,7 +483,8 @@
     $('panelMode').textContent = state.question && state.question.type === 'choice' ? '객관식' : '주관식';
   }
   function makeKeypad() {
-    const keys = ['7', '8', '9', '4', '5', '6', '1', '2', '3', '0', '.', '/', '-', '⌫', 'C'];
+    // 네 줄 네 칸. π는 원의 넓이 같은 답(25π)을 치려고 넣었다.
+    const keys = ['7', '8', '9', '⌫', '4', '5', '6', 'C', '1', '2', '3', '/', '0', '.', '-', 'π'];
     const box = $('keypad');
     box.innerHTML = '';
     keys.forEach((k) => {
@@ -1181,9 +1182,9 @@
       }
       return;
     }
-    if (/^[0-9]$/.test(k) || k === '.' || k === '/' || k === '-') {
+    if (/^[0-9]$/.test(k) || k === '.' || k === '/' || k === '-' || lower === 'p') {
       if (state.answer.length < 24) {
-        state.answer += k;
+        state.answer += lower === 'p' ? 'π' : k;
         renderAnswer();
       }
       return;
