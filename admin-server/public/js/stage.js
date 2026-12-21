@@ -364,8 +364,14 @@
     state.panY = 0;
     setTool('pen');
     $('answerPanel').style.display = 'none';
-    $('answerOpenWrap').style.display = 'flex';
     state.gaveUp = false;
+    // 2인 대결: 누가 탈락했는지, 각자 낸 답, 이긴 쪽
+    state.out = { L: false, R: false };
+    state.duelAnswers = { L: '', R: '' };
+    state.winner = null;
+    state.side = null;
+    $('duelBanner').style.display = 'none';
+    renderAnswerButtons();
     armReveal(false);
     makeChoices();
     renderAnswer();
@@ -608,10 +614,47 @@
       y = toNumber(b);
     return Number.isFinite(x) && Number.isFinite(y) && Math.abs(x - y) <= 1e-9 * Math.max(1, Math.abs(y));
   }
+  // ---- 2인 대결 ----
+  // 같은 문제를 두 사람이 푼다. 먼저 맞힌 사람이 이긴다. 먼저 냈는데 틀리면 그 사람은
+  // 탈락하고, 상대는 남은 시간 동안 계속 푼다(규칙표 그대로). 둘 다 틀리면 판이 끝난다.
+  const SIDE_NAME = { L: '왼쪽', R: '오른쪽' };
+  // 대결 중 답을 냈을 때. 판이 끝나지 않으면(한 명만 탈락) true를 돌려 화면을 그대로 둔다.
+  function duelSubmit() {
+    const q = state.question;
+    const side = state.side;
+    if (!side || state.out[side]) return true;
+    const empty = q.type === 'choice' ? state.picked == null : !state.answer.trim();
+    if (empty) {
+      beep(220, 0.08, 'sawtooth');
+      return true;
+    }
+    state.answer = state.answer.trim();
+    state.duelAnswers[side] = typedLabel();
+    const ok = q.type === 'choice' ? state.picked === q.correctIndex : sameAnswer(state.answer, q.answer);
+    if (ok) {
+      state.winner = side;
+      return false; // 맞혔다: 판이 끝난다(채점 화면으로)
+    }
+    state.out[side] = true;
+    const other = side === 'L' ? 'R' : 'L';
+    if (state.out[other]) return false; // 둘 다 틀렸다: 판이 끝난다
+    // 한 명만 틀렸다: 그 사람은 탈락, 상대는 계속
+    $('answerPanel').style.display = 'none';
+    melody([233, 175], 220, 'sawtooth');
+    const banner = $('duelBanner');
+    banner.textContent = `${SIDE_NAME[side]} 오답 — 탈락 · ${SIDE_NAME[other]}은 계속 풀어요`;
+    banner.style.display = 'block';
+    clearTimeout(state.bannerTimer);
+    state.bannerTimer = setTimeout(() => (banner.style.display = 'none'), 4000);
+    renderAnswerButtons();
+    return true;
+  }
+
   // 객관식 번호는 문제지에 찍힌 모양(①~⑤)으로 보여준다
   const MARK = ['①', '②', '③', '④', '⑤'];
   const typedLabel = () => state.answer || (state.picked != null ? MARK[state.picked] : '—');
   function submit(timeout = false) {
+    if (state.duel && !timeout && duelSubmit()) return;
     // 아무것도 안 넣고 제출을 누르면(손이 스쳤거나 Enter를 먼저 눌렀거나) 오답으로 처리돼
     // 그 학생 기회가 날아갔다. 시간이 다 된 경우가 아니면 빈 답은 받지 않는다.
     if (
@@ -631,7 +674,7 @@
       (q.type === 'choice' ? state.picked === q.correctIndex : sameAnswer(state.answer, q.answer));
     state.correct = ok;
     $('gradingMode').textContent = q.type === 'choice' ? '객관식' : '주관식';
-    $('gradingAnswer').textContent = typedLabel();
+    $('gradingAnswer').textContent = state.duel && state.side ? `${SIDE_NAME[state.side]} ${typedLabel()}` : typedLabel();
     $('gradingElapsed').textContent = fmt(state.elapsed);
     $('gradeBar').style.width = '0%';
     $('gradeStep').textContent = '답안 확인';
@@ -665,20 +708,39 @@
       if (state.retry && state.retry.id === q.id) state.retry = null;
     } else state.retry = q;
     show('result');
-    $('resultTyped').textContent = typedLabel();
+    $('resultTyped').textContent = state.duel
+      ? `왼쪽 ${state.duelAnswers.L || '—'} · 오른쪽 ${state.duelAnswers.R || '—'}`
+      : typedLabel();
     $('resultCorrect').textContent = done ? (q.type === 'choice' ? MARK[q.correctIndex] : q.answer) : '—';
     $('resultElapsed').textContent = fmt(state.elapsed);
     setUrgent(false);
-    $('verdict').textContent = gaveUp ? '정답 공개' : ok ? '정답' : timeout ? '시간 종료' : '오답';
+    $('verdict').textContent = gaveUp
+      ? '정답 공개'
+      : ok
+        ? state.duel
+          ? `${SIDE_NAME[state.winner]} 승리`
+          : '정답'
+        : timeout
+          ? '시간 종료'
+          : state.duel
+            ? '둘 다 오답'
+            : '오답';
     // 정답을 공개할 때는 출제자·해설도 같이 보여준다(가릴 때는 정답과 함께 가린다)
     $('resultCredit').textContent = done ? q.description || '' : '';
     $('verdict').style.background = ok ? 'var(--color-accent)' : 'var(--color-text)';
-    $('prizeLabel').textContent = ok ? '상품 지급' : gaveUp ? '정답 공개' : timeout ? '시간 종료' : '다음 사람';
+    // 상품(규칙표): 승리·혼자 도전 성공 → 난이도별 상품, 패배·시간 초과 → 참가상,
+    // 둘 다 시간 안에 못 풀면 두 사람 모두 참가상
+    const other = state.winner === 'L' ? 'R' : 'L';
+    $('prizeLabel').textContent = ok ? '상품 지급' : gaveUp ? '정답 공개' : '참가상';
     $('prizeNote').textContent = ok
-      ? '정답 — 상품을 받아가세요'
+      ? state.duel
+        ? `${SIDE_NAME[state.winner]} 난이도별 상품 · ${SIDE_NAME[other]} 참가상`
+        : '정답 — 난이도별 상품을 받아가세요'
       : gaveUp
         ? '정답을 확인하세요 — 다음 문제로 갑니다'
-        : (timeout ? '시간 종료' : '오답') + ' — 정답은 가려 둡니다. 같은 문제를 다음 사람이 풉니다';
+        : state.duel
+          ? `${timeout ? '시간 종료' : '둘 다 오답'} — 두 사람 모두 참가상. 정답은 가려 두고 같은 문제를 다음 사람들이 풉니다`
+          : `${timeout ? '시간 종료' : '오답'} — 참가상. 정답은 가려 두고 같은 문제를 다음 사람이 풉니다`;
     $('nextBtn').textContent = (done ? '다음 문제' : '다음 사람') + ' Enter';
     if (ok) celebrate();
   }
@@ -1099,14 +1161,37 @@
   $('zoomIn').onclick = () => zoomBy(1.15);
   $('zoomOut').onclick = () => zoomBy(1 / 1.15);
   $('zoomReset').onclick = resetView;
-  $('openAnswer').onclick = () => {
-    $('answerPanel').style.display = 'flex';
+  // 답 패널. 혼자 도전이면 오른쪽에, 2인 대결이면 답을 내는 사람 쪽에 연다.
+  function openPanel(side) {
+    const panel = $('answerPanel');
+    state.side = side || null;
+    const left = side === 'L';
+    panel.style.left = left ? '0' : 'auto';
+    panel.style.right = left ? 'auto' : '0';
+    panel.style.borderLeft = left ? '0' : '2px solid var(--color-divider)';
+    panel.style.borderRight = left ? '2px solid var(--color-divider)' : '0';
+    state.answer = '';
+    state.picked = null;
+    panel.style.display = 'flex';
     $('answerOpenWrap').style.display = 'none';
+    $('duelLeftWrap').style.display = 'none';
     renderAnswer();
-  };
+    if (side) $('panelMode').textContent = `${SIDE_NAME[side]} · ${$('panelMode').textContent}`;
+  }
+  // 아래 버튼들: 혼자면 '답 입력하기', 대결이면 '왼쪽 완료'·'오른쪽 완료'(탈락한 쪽은 숨김)
+  function renderAnswerButtons() {
+    const duel = Boolean(state.duel);
+    $('openAnswer').textContent = duel ? '오른쪽 완료 A' : '답 입력하기 A';
+    $('openAnswer').style.display = duel && state.out.R ? 'none' : '';
+    $('answerOpenWrap').style.display = 'flex';
+    $('duelLeftWrap').style.display = duel && !state.out.L ? 'block' : 'none';
+    $('modeBadge').textContent = duel ? '2인 대결' : '';
+  }
+  $('openAnswer').onclick = () => openPanel(state.duel ? 'R' : null);
+  $('openLeft').onclick = () => openPanel('L');
   $('closeAnswer').onclick = () => {
     $('answerPanel').style.display = 'none';
-    $('answerOpenWrap').style.display = 'flex';
+    renderAnswerButtons();
   };
   // 아무도 못 풀 것 같으면 진행자가 정답을 공개하고 넘어간다. 실수로 스쳐서 판이
   // 끝나면 안 되므로 두 번 눌러야 한다(2초 안에).
@@ -1126,7 +1211,16 @@
     submit(true);
   };
   $('submitBtn').onclick = () => submit(false);
+  $('duelBtn').onclick = async () => {
+    state.duel = true;
+    $('modeBadge').textContent = '2인 대결';
+    state.wantAwake = true;
+    keepAwake();
+    await beginRound();
+  };
   $('startBtn').onclick = async () => {
+    state.duel = false;
+    $('modeBadge').textContent = '';
     // 처음 열 때 서버가 자고 있었으면(Render 무료 플랜) 목록을 못 받은 채로 남았다.
     // 시작할 때마다 다시 받는다. 관리 화면에서 방금 고친 문제도 바로 반영된다.
     state.wantAwake = true;
@@ -1188,6 +1282,10 @@
       else if (on('solve') && open) $('submitBtn').click();
       return;
     }
+    if (on('idle') && lower === 'd') {
+      $('duelBtn').click();
+      return;
+    }
     if (on('subject') && /^[1-9]$/.test(k)) {
       const b = document.querySelectorAll('#subjects .subject-btn')[+k - 1];
       if (b) b.click();
@@ -1201,6 +1299,12 @@
     const open = $('answerPanel').style.display === 'flex';
     if (lower === 'a') {
       $(open ? 'closeAnswer' : 'openAnswer').click();
+      return;
+    }
+    // 2인 대결: 왼쪽 사람 답(Q)
+    if (lower === 'q' && state.duel && !state.out.L) {
+      if (open) $('closeAnswer').click();
+      else $('openLeft').click();
       return;
     }
     if (lower === 'e') {

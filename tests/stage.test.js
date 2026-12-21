@@ -529,3 +529,77 @@ test('과목이 하나뿐인 난이도는 과목 화면 없이 바로 간다', a
   await ui.key('2'); // 중은 기하 하나
   await ui.waitScreen('confirm');
 });
+
+/** 2인 대결로 시작해 하 문제(정답 462) 풀이 화면까지 */
+async function startDuel(ui) {
+  await ui.key('d', 100);
+  await ui.waitScreen('difficulty');
+  await ui.pickLevel('1');
+  await ui.key('Enter', 3200);
+  await ui.waitScreen('solve');
+}
+async function duelAnswer(ui, sideKey, value) {
+  await ui.key(sideKey, 100); // q = 왼쪽, a = 오른쪽
+  for (const ch of value) await ui.page.keyboard.press(ch);
+  await ui.key('Enter', 300);
+}
+
+test('2인 대결: 왼쪽·오른쪽 완료 버튼이 있고, 먼저 맞힌 쪽이 이긴다', async (t) => {
+  const ui = await openStage(t);
+  if (!ui) return;
+  await startDuel(ui);
+  assert.equal(await ui.text('#modeBadge'), '2인 대결');
+  assert.equal(await ui.page.isVisible('#openLeft'), true);
+  assert.match(await ui.text('#openAnswer'), /오른쪽 완료/);
+  await ui.key('q', 100);
+  assert.match(await ui.text('#panelMode'), /^왼쪽/);
+  assert.equal(await ui.page.$eval('#answerPanel', (e) => e.style.left), '0px', '왼쪽 사람 답 패널은 왼쪽에');
+  for (const ch of '462') await ui.page.keyboard.press(ch);
+  await ui.key('Enter', 1500);
+  assert.equal(await ui.text('#verdict'), '왼쪽 승리');
+  assert.match(await ui.text('#prizeNote'), /왼쪽 난이도별 상품 · 오른쪽 참가상/);
+  assert.match(await ui.text('#resultTyped'), /왼쪽 462/);
+  assert.deepEqual(ui.finished, [9201], '맞혔으니 소진');
+});
+
+test('2인 대결: 먼저 냈는데 틀리면 그 사람은 탈락하고, 상대는 계속 풀어서 이길 수 있다', async (t) => {
+  const ui = await openStage(t);
+  if (!ui) return;
+  await startDuel(ui);
+  await duelAnswer(ui, 'q', '1');
+  assert.equal(await ui.active(), 'solve', '한 명만 틀렸으면 판은 계속');
+  assert.match(await ui.text('#duelBanner'), /왼쪽 오답 — 탈락/);
+  assert.equal(await ui.page.isVisible('#openLeft'), false, '탈락한 쪽 버튼은 숨김');
+  await duelAnswer(ui, 'a', '462');
+  await ui.page.clock.runFor(1500);
+  assert.equal(await ui.text('#verdict'), '오른쪽 승리');
+  assert.match(await ui.text('#resultTyped'), /왼쪽 1 · 오른쪽 462/);
+});
+
+test('2인 대결: 둘 다 틀리면 두 사람 모두 참가상, 정답은 가리고 소진하지 않는다', async (t) => {
+  const ui = await openStage(t);
+  if (!ui) return;
+  await startDuel(ui);
+  await duelAnswer(ui, 'a', '1');
+  await duelAnswer(ui, 'q', '2');
+  await ui.page.clock.runFor(1500);
+  assert.equal(await ui.text('#verdict'), '둘 다 오답');
+  assert.match(await ui.text('#prizeNote'), /두 사람 모두 참가상/);
+  assert.equal(await ui.text('#resultCorrect'), '—');
+  assert.deepEqual(ui.finished, []);
+  assert.match(await ui.text('#nextBtn'), /다음 사람/);
+});
+
+test('2인 대결: 시간이 다 되면 두 사람 모두 참가상. 혼자 도전으로 돌아가면 대결 표시가 사라진다', async (t) => {
+  const ui = await openStage(t);
+  if (!ui) return;
+  await startDuel(ui);
+  await ui.page.clock.runFor(92_000);
+  assert.equal(await ui.text('#verdict'), '시간 종료');
+  assert.match(await ui.text('#prizeNote'), /두 사람 모두 참가상/);
+  await ui.key('Escape'); // 대기 화면
+  await ui.startLevel('1'); // 혼자 도전(Enter)
+  assert.equal(await ui.text('#modeBadge'), '');
+  assert.equal(await ui.page.isVisible('#openLeft'), false);
+  assert.match(await ui.text('#openAnswer'), /답 입력하기/);
+});
