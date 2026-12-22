@@ -44,7 +44,8 @@
     panX: 0,
     panY: 0,
     tool: 'pen',
-    retry: null,
+    shown: new Set(), // 한 번 띄운 문제(띄운 순서대로). 새로고침하면 잊는다
+    nextTried: null, // 틀린 '다음 문제로 등록' 문제의 번호
     timedOut: false,
     score: 0,
     muted: false,
@@ -131,6 +132,8 @@
         .map(toQuestion);
       // 관리 화면에서 '다음 문제로 등록'한 문제. 난이도와 상관없이 다음 판에 먼저 낸다.
       state.next = d.next && d.next.imageUrl && d.next.answer ? toQuestion(d.next) : null;
+      // 등록이 풀리거나 바뀌었으면 잊는다(다시 등록하면 다시 나가게)
+      if (!state.next || state.next.id !== state.nextTried) state.nextTried = null;
       state.totals = Object.fromEntries(
         (Array.isArray(d.totals) ? d.totals : []).map((t) => [norm(t.difficulty), t]),
       );
@@ -175,9 +178,17 @@
     if (document.visibilityState === 'visible' && state.wantAwake) keepAwake();
   });
   // 아직 안 낸 문제(서버가 차례대로 준다). 방금 끝낸 문제는 서버에 알리기 전이라도 뺀다.
+  // 한 번 띄운 문제는 맨 뒤로 미룬다(먼저 띄운 것부터 다시). 틀린 뒤 같은 문제가 계속 나오지 않게.
   function pool(level) {
-    return state.problems.filter((p) => p.difficulty === level && !state.used.has(p.id));
+    const left = state.problems.filter((p) => p.difficulty === level && !state.used.has(p.id));
+    const order = [...state.shown];
+    return left
+      .filter((p) => !state.shown.has(p.id))
+      .concat(left.filter((p) => state.shown.has(p.id)).sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)));
   }
+  // 관리 화면에서 등록한 '다음 문제'. 이미 틀렸으면 다시 등록할 때까지 건너뛴다.
+  const reserved = () =>
+    state.next && !state.used.has(state.next.id) && state.next.id !== state.nextTried ? state.next : null;
   // 문제는 돌지 않는다. 차례대로 내고, 다 내면 그 난이도는 끝이다.
   // 다시 내려면 관리 화면에서 시작 지점을 정한다.
   function pick(level) {
@@ -272,7 +283,7 @@
         'border:0;border-right:2px solid var(--color-text);background:var(--color-bg);color:var(--color-text);padding:clamp(18px,3vh,28px);display:flex;flex-direction:column;gap:12px;text-align:left;cursor:pointer;min-width:0';
       if (l.id === 'hard') b.style.borderRight = '0';
       b.innerHTML = `<div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px"><div style="font-size:12px;letter-spacing:.12em;text-transform:uppercase">Level ${l.key}</div><div style="font-size:12px;border:2px solid currentColor;padding:2px 8px;letter-spacing:.08em">${l.key}</div></div><div style="font-family:var(--font-heading);font-size:clamp(34px,8vh,64px);font-weight:800;line-height:.95;letter-spacing:-.03em">${l.name}</div><div style="display:flex;align-items:baseline;gap:8px"><div style="font-family:var(--font-heading);font-size:clamp(20px,3.4vh,28px);font-weight:800">${fmt(l.time)}</div><div style="font-size:12px;letter-spacing:.08em">제한시간</div></div><div style="margin-top:auto;display:flex;flex-direction:column;gap:5px"><div style="font-size:12px;line-height:1.45">${l.notes[0]}</div><div style="font-size:12px;line-height:1.45">${l.notes[1]}</div><div style="font-size:13px;font-weight:700">${pool(l.id).length ? pool(l.id).length + '문제 남음' : '다 냈음'}</div></div>`;
-      if (!pool(l.id).length && !(state.retry && state.retry.difficulty === l.id)) b.style.opacity = '0.45';
+      if (!pool(l.id).length) b.style.opacity = '0.45';
       b.onclick = () => chooseLevel(l.id);
       wrap.appendChild(b);
     });
@@ -280,31 +291,26 @@
   async function chooseLevel(level) {
     if (state.loading) return; // 목록을 받는 중에 또 눌린 것
     beep(880, 0.06);
-    // 앞사람이 틀린 문제가 있으면 같은 난이도에서 그 문제를 그대로 다시 낸다.
-    // 난이도를 바꿨다면 그 판은 넘어간 것으로 보고 새 문제를 뽑는다.
-    if (state.retry && state.retry.difficulty !== level) state.retry = null;
     // 난이도 화면에 머무는 동안 관리 화면에서 '다음 문제로 등록'했을 수 있다. 고르는 순간
     // 다시 확인한다. 예전에는 그 판을 그냥 지나쳐 고른 난이도의 일반 문제가 나갔다.
-    if (!state.retry) {
-      state.loading = true;
-      try {
-        await loadProblems();
-      } finally {
-        state.loading = false;
-      }
-      if (state.next && !state.used.has(state.next.id)) {
-        state.question = state.next;
-        state.level = state.next.difficulty;
-        showConfirm();
-        return;
-      }
+    state.loading = true;
+    try {
+      await loadProblems();
+    } finally {
+      state.loading = false;
+    }
+    if (reserved()) {
+      state.question = state.next;
+      state.level = state.next.difficulty;
+      showConfirm();
+      return;
     }
     state.level = level;
     state.subject = '';
-    state.question = state.retry && state.retry.difficulty === level ? state.retry : pick(level);
+    state.question = pick(level);
     state.index = 0;
-    // 남은 문제의 과목이 둘 이상이면 과목을 고른다(앞사람이 틀린 문제를 이어 풀 때는 그 문제 그대로)
-    if (state.question && state.question !== state.retry && subjectsOf(level).length > 1) {
+    // 남은 문제의 과목이 둘 이상이면 과목을 고른다
+    if (state.question && subjectsOf(level).length > 1) {
       renderSubjects(level);
       show('subject');
       return;
@@ -360,6 +366,8 @@
   function showSolve() {
     if (!state.question) return;
     show('solve');
+    state.shown.delete(state.question.id); // 다시 넣어 맨 뒤 순서로
+    state.shown.add(state.question.id);
     state.answer = '';
     state.picked = null;
     state.remain = levelObj().time;
@@ -983,15 +991,14 @@
     const q = state.question;
     const gaveUp = Boolean(state.gaveUp);
     // 끝나는 건 맞혔거나 진행자가 정답을 공개했을 때뿐이다. 그 문제는 소진된다.
-    // 틀렸거나 시간이 다 됐으면 정답을 가리고, 같은 문제를 다음 사람이 푼다(소진 안 됨).
+    // 틀렸거나 시간이 다 됐으면 정답을 가리고 소진하지 않는다. 그 문제는 난이도 맨 뒤로 간다(pool).
     // 예전에는 시간 종료에도 정답을 공개하고 소진시켰다.
     // (끝났는지는 결과가 나오는 순간 정한다. '다음' 버튼에서 하면 Esc로 나가거나 두 번
     // 눌렸을 때 어긋났다.)
     const done = ok || gaveUp;
     if (done) {
       finishProblem(q);
-      if (state.retry && state.retry.id === q.id) state.retry = null;
-    } else state.retry = q;
+    } else if (state.next && state.next.id === q.id) state.nextTried = q.id;
     show('result');
     $('resultTyped').textContent = state.duel
       ? `왼쪽 ${state.duelAnswers.L || '—'} · 오른쪽 ${state.duelAnswers.R || '—'}`
@@ -1080,8 +1087,7 @@
     await beginRound();
   }
   // 판 시작: 목록을 새로 받고(관리 화면에서 방금 예약한 문제도 반영), 예약된 '다음 문제'가
-  // 있으면 난이도 고르기 없이 그 문제로 바로 간다. 틀린 문제를 다음 사람이 이어 풀 때는
-  // 예전처럼 난이도 화면에서 같은 난이도를 고르면 그 문제가 다시 나온다.
+  // 있으면 난이도 고르기 없이 그 문제로 바로 간다.
   async function beginRound() {
     if (state.loading) return;
     state.loading = true;
@@ -1090,7 +1096,7 @@
     } finally {
       state.loading = false;
     }
-    if (state.next && !state.retry && !state.used.has(state.next.id)) {
+    if (reserved()) {
       state.question = state.next;
       state.level = state.next.difficulty;
       beep(880, 0.06);

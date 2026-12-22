@@ -287,10 +287,13 @@ test('맞힌 문제는 결과 화면에서 어떻게 나가도 다시 나오지 
   assert.notEqual(seen[0], seen[1], `같은 문제가 두 번 나옴: ${seen}`);
 });
 
-test('틀리면 정답을 가리고, 다음 사람이 같은 문제를 빈 칠판으로 푼다', async (t) => {
-  const ui = await openStage(t);
+test('틀리면 정답을 가리고, 다음 판에는 과목을 다시 고르고 다른 문제가 나온다', async (t) => {
+  const p = (id, unit, answer) => ({ id, title: String(id), difficulty: '하', unit, imageUrl: '/problem-set/20.jpg', questionType: 'subjective', answer, description: null });
+  const ui = await openStage(t, { problems: [p(1, '대수(수열)', '462'), p(2, '기하', '7'), p(3, '대수(함수)', '5')] });
   if (!ui) return;
+  const unit = () => ui.text('#unitName');
   await ui.startLevel('1');
+  assert.equal(await unit(), '대수(수열)');
   await ui.penStroke(900, 300);
   await ui.answer('1');
   assert.equal(await ui.text('#verdict'), '오답');
@@ -299,16 +302,30 @@ test('틀리면 정답을 가리고, 다음 사람이 같은 문제를 빈 칠�
   assert.match(await ui.text('#idleBtn'), /처음으로/);
   await ui.key('Enter', 100); // 처음으로
   await ui.waitScreen('idle');
+
+  // 과목 화면이 다시 뜨고, 같은 과목(대수)을 골라도 다른 문제가 나온다
   await ui.key('Enter', 100);
   await ui.waitScreen('difficulty');
-  await ui.pickLevel('1');
+  await ui.key('1', 100);
+  await ui.waitScreen('subject');
+  await ui.page.click('#subjects [data-subject="대수"]');
   await ui.key('Enter', 3200);
   await ui.waitScreen('solve');
-  assert.equal(await ui.text('#unitName'), '대수(수열)');
+  assert.equal(await unit(), '대수(함수)');
   assert.equal(await ui.inked(), 0);
+  await ui.answer('1'); // 또 틀림
+  await ui.key('Enter', 100);
+  await ui.waitScreen('idle');
+  await ui.startLevel('1');
+  assert.equal(await unit(), '기하');
+  await ui.answer('7');
+  assert.deepEqual(ui.finished, [2], '틀린 문제는 소진되지 않는다');
+  await ui.key('Escape');
+  await ui.startLevel('1');
+  assert.equal(await unit(), '대수(수열)', '한 바퀴 돌면 먼저 띄운 것부터 다시');
 });
 
-test('시간이 다 되면 정답을 가리고 소진하지 않는다. 다음 사람이 같은 문제를 푼다', async (t) => {
+test('시간이 다 되면 정답을 가리고 소진하지 않는다. 하나뿐이면 그 문제가 다시 나온다', async (t) => {
   const ui = await openStage(t);
   if (!ui) return;
   await ui.startLevel('1');
@@ -414,7 +431,7 @@ test('상은 번호 순서대로 나온다', async (t) => {
   assert.equal(await ui.text('#unitName'), '미적분'); // 9001이 먼저
 });
 
-test('관리 화면에서 예약한 문제는 난이도 고르기 없이 바로 나오고, 틀리면 다음 사람이 이어 푼다', async (t) => {
+test('관리 화면에서 예약한 문제는 난이도 고르기 없이 바로 나오고, 틀리면 다시 등록할 때까지 건너뛴다', async (t) => {
   const reserved = { id: 9301, title: '맡긴 문제', difficulty: '상', unit: '공통수학2', imageUrl: '/problem-set/04.jpg', questionType: 'subjective', answer: '38', description: null };
   const ui = await openStage(t, { next: reserved });
   if (!ui) return;
@@ -430,11 +447,17 @@ test('관리 화면에서 예약한 문제는 난이도 고르기 없이 바로 
   await ui.key('Enter', 100); // 처음으로
   await ui.waitScreen('idle');
   await ui.key('Enter', 100);
+  await ui.waitScreen('difficulty'); // 등록이 남아 있어도 틀린 문제를 강제로 또 내지 않는다
+  await ui.key('Escape');
+  ui.ctl.next = null; // 등록을 풀었다가
+  await ui.key('Enter', 100);
   await ui.waitScreen('difficulty');
-  await ui.pickLevel('3');
+  await ui.key('Escape');
+  ui.ctl.next = reserved; // 다시 등록하면 다시 나온다
+  await ui.key('Enter', 100);
+  await ui.waitScreen('confirm');
   await ui.key('Enter', 3200);
   await ui.waitScreen('solve');
-  assert.equal(await ui.text('#unitName'), '공통수학2');
   await ui.answer('38');
   assert.equal(await ui.text('#verdict'), '정답');
   assert.deepEqual(ui.finished, [9301]);
