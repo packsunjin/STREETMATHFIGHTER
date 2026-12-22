@@ -1024,9 +1024,16 @@
       : gaveUp
         ? '정답을 확인하세요 — 다음 문제로 갑니다'
         : state.duel
-          ? `${timeout ? '시간 종료' : '둘 다 오답'} — 두 사람 모두 참가상. 정답은 가려 두고 같은 문제를 다음 사람들이 풉니다`
-          : `${timeout ? '시간 종료' : '오답'} — 참가상. 정답은 가려 두고 같은 문제를 다음 사람이 풉니다`;
-    $('nextBtn').textContent = (done ? '다음 문제' : '다음 사람') + ' Enter';
+          ? `${timeout ? '시간 종료' : '둘 다 오답'} — 두 사람 모두 참가상. 정답은 가려 둡니다`
+          : `${timeout ? '시간 종료' : '오답'} — 참가상. 정답은 가려 둡니다`;
+    // 틀렸거나 시간이 다 됐으면 '처음으로'만 남긴다(다음 판으로 떠밀지 않는다). 미리보기는 바로 다시 볼 수 있게 둔다.
+    const canNext = done || state.preview;
+    $('nextBtn').textContent = (done ? '다음 문제' : '다시 보기') + ' Enter';
+    $('nextBtn').style.display = canNext ? '' : 'none';
+    $('idleBtn').textContent = canNext ? '처음으로 Esc' : '처음으로 Enter';
+    $('idleBtn').style.background = canNext ? 'transparent' : 'var(--color-accent)';
+    $('idleBtn').style.borderColor = canNext ? 'var(--color-divider)' : 'var(--color-text)';
+    $('idleBtn').style.color = canNext ? '' : '#fff';
     if (ok) celebrate();
   }
   // 정답 연출: 평면 색종이가 1.8초 쏟아지고 팡파레가 울린다. 시안대로 둥근 것도 그림자도 없다.
@@ -1585,7 +1592,7 @@
       if (on('idle') || on('confirm') || on('result') || (on('solve') && open)) e.preventDefault();
       if (on('idle')) $('startBtn').click();
       else if (on('confirm')) $('confirmGo').click();
-      else if (on('result')) $('nextBtn').click();
+      else if (on('result')) $($('nextBtn').style.display === 'none' ? 'idleBtn' : 'nextBtn').click();
       else if (on('solve') && open) $('submitBtn').click();
       return;
     }
