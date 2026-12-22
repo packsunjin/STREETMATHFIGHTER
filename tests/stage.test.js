@@ -295,7 +295,11 @@ test('틀리면 정답을 가리고, 다음 사람이 같은 문제를 빈 칠�
   await ui.answer('1');
   assert.equal(await ui.text('#verdict'), '오답');
   assert.equal(await ui.text('#resultCorrect'), '—');
-  await ui.key('Enter', 400); // 다음 사람
+  assert.equal(await ui.page.isVisible('#nextBtn'), false, "틀리면 '처음으로'만");
+  assert.match(await ui.text('#idleBtn'), /처음으로/);
+  await ui.key('Enter', 100); // 처음으로
+  await ui.waitScreen('idle');
+  await ui.key('Enter', 100);
   await ui.waitScreen('difficulty');
   await ui.pickLevel('1');
   await ui.key('Enter', 3200);
@@ -313,8 +317,10 @@ test('시간이 다 되면 정답을 가리고 소진하지 않는다. 다음 �
   assert.equal(await ui.text('#verdict'), '시간 종료');
   assert.equal(await ui.text('#resultCorrect'), '—', '시간 종료에 정답을 까면 다음 사람이 베낀다');
   assert.equal(await ui.text('#resultCredit'), '');
-  assert.match(await ui.text('#nextBtn'), /다음 사람/);
+  assert.equal(await ui.page.isVisible('#nextBtn'), false);
   assert.deepEqual(ui.finished, [], '시간 종료는 소진이 아니다');
+  await ui.key('Enter', 100); // 처음으로
+  await ui.waitScreen('idle');
   await ui.key('Enter', 100);
   await ui.waitScreen('difficulty');
   await ui.pickLevel('1');
@@ -391,6 +397,7 @@ test('문제는 돌지 않는다: 차례대로 내고, 다 내면 그 난이도�
   await ui.answer('462');
   assert.equal(await ui.text('#verdict'), '정답');
   assert.deepEqual(ui.finished, [9201]);
+  assert.equal(await ui.page.isVisible('#nextBtn'), true);
   await ui.key('Enter', 100); // 다음 문제
   await ui.waitScreen('difficulty');
   await ui.key('1');
@@ -420,7 +427,9 @@ test('관리 화면에서 예약한 문제는 난이도 고르기 없이 바로 
   await ui.answer('1'); // 오답: 끝내지 않는다
   assert.equal(await ui.text('#verdict'), '오답');
   assert.deepEqual(ui.finished, []);
-  await ui.key('Enter', 100); // 다음 사람 → 난이도 화면, 같은 난이도면 그 문제
+  await ui.key('Enter', 100); // 처음으로
+  await ui.waitScreen('idle');
+  await ui.key('Enter', 100);
   await ui.waitScreen('difficulty');
   await ui.pickLevel('3');
   await ui.key('Enter', 3200);
@@ -441,6 +450,7 @@ test('관리 화면에서 되살린 문제는 진행 화면을 새로고침하�
   await ui.answer('462');
   assert.deepEqual(ui.finished, [9201]);
   ui.finished.splice(0); // 관리 화면에서 '되살리기'
+  assert.equal(await ui.page.isVisible('#nextBtn'), true);
   await ui.key('Enter', 100); // 다음 문제
   await ui.waitScreen('difficulty');
   await ui.pickLevel('1'); // 되살린 문제가 이 탭에서도 다시 나와야 함(안 나오면 확인 화면이 안 뜬다)
@@ -712,7 +722,7 @@ test('2인 대결: 둘 다 틀리면 두 사람 모두 참가상, 정답은 가�
   assert.match(await ui.text('#prizeNote'), /두 사람 모두 참가상/);
   assert.equal(await ui.text('#resultCorrect'), '—');
   assert.deepEqual(ui.finished, []);
-  assert.match(await ui.text('#nextBtn'), /다음 사람/);
+  assert.equal(await ui.page.isVisible('#nextBtn'), false);
 });
 
 test('2인 대결: 시간이 다 되면 두 사람 모두 참가상. 혼자 도전으로 돌아가면 대결 표시가 사라진다', async (t) => {
